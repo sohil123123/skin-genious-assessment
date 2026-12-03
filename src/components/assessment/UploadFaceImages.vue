@@ -130,6 +130,55 @@
     </div>
   </div>
 
+  <!-- Photos of the scanner capture being saved -->
+  <div v-if="deviceStatus" class="q-mx-auto q-mt-md text-center" style="max-width: 420px">
+    <div class="text-body2 text-grey-8 q-mb-sm">{{ deviceStatus }}</div>
+    <q-linear-progress :value="deviceProgress" :indeterminate="!deviceProgress" rounded size="8px" />
+  </div>
+
+  <q-banner
+    v-if="failedTasks.length && !loading"
+    rounded
+    class="bg-orange-1 text-orange-10 q-mx-auto q-mt-md"
+    style="max-width: 640px"
+  >
+    {{ failedTasks.length }} photo(s) could not be saved:
+    {{ failedTasks.map((task) => task.file.name).join(', ') }}. Save them before processing, so that
+    photos of two scans are not mixed.
+    <template v-slot:action>
+      <q-btn flat no-caps label="I will add them by hand" @click="failedTasks = []" />
+      <q-btn flat no-caps label="Retry" @click="retryFailed" />
+    </template>
+  </q-banner>
+
+  <!-- Last scan on the scanner: it may be another client's, so staff confirm it first -->
+  <q-dialog :model-value="pulledPhotos.length > 0" persistent>
+    <q-card style="width: 720px; max-width: 95vw">
+      <q-card-section>
+        <div class="text-h6">Are these photos of {{ assessmentData?.name || 'this client' }}?</div>
+        <div class="text-body2 text-grey-7">
+          This is the last scan on the scanner. Save it only if it belongs to this client.
+        </div>
+      </q-card-section>
+      <q-card-section class="row q-col-gutter-sm">
+        <div v-for="photo in pulledPhotos" :key="photo.file.name" class="col-4 col-sm">
+          <img :src="photo.url" :alt="photo.file.name" style="width: 100%; border-radius: 8px" />
+          <div class="text-caption text-center ellipsis">{{ photo.file.name }}</div>
+        </div>
+      </q-card-section>
+      <q-card-actions align="right">
+        <q-btn flat no-caps color="grey-8" label="No, cancel" @click="closePulledPhotos" />
+        <q-btn
+          unelevated
+          no-caps
+          color="primary"
+          label="Yes, save to this client"
+          @click="savePulledPhotos"
+        />
+      </q-card-actions>
+    </q-card>
+  </q-dialog>
+
   <!-- Start Face Scan Button -->
   <div class="flex justify-center q-mt-lg q-gutter-sm">
     <q-btn
@@ -155,6 +204,7 @@
     <q-btn
       v-if="uploader?.files.length > 0 && !startProcessingStep"
       label="⚡ Process Scanned Results"
+      :disable="loading || failedTasks.length > 0"
       rounded
       no-caps
       size="18px"
@@ -165,11 +215,18 @@
 </template>
 
 <script setup>
-import { ref, nextTick, watch, onMounted, computed } from 'vue'
-import { useRoute } from 'vue-router'
+import { ref, nextTick, watch, onMounted, onBeforeUnmount, computed } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 // import { useCommonStore } from 'src/stores/commonStore'
 import { api } from 'src/boot/axios'
-import { Notify, LocalStorage } from 'quasar'
+import { Notify, LocalStorage, useQuasar } from 'quasar'
+import {
+  createSaveTasks,
+  deviceErrorMessage,
+  fetchScanFiles,
+  saveScanTasks,
+  scanTargetChanged,
+} from 'src/utils/deviceScan.js'
 
 const loading = ref(false)
 const route = useRoute()
@@ -208,6 +265,11 @@ const props = defineProps({
   processingMessage: {
     type: String,
     default: 'Processing scanned images...',
+  },
+  // Stores one photo in the assessment or treatment session of this screen.
+  saveImage: {
+    type: Function,
+    default: null,
   },
 })
 
@@ -312,51 +374,162 @@ watch(
   { deep: true }
 )
 
-async function connectDevice() {
+// --- Scanner capture -------------------------------------------------------
+
+const $q = useQuasar()
+const deviceStatus = ref('')
+const deviceProgress = ref(0)
+const failedTasks = ref([])
+const pulledPhotos = ref([])
+let closed = false
+
+// Leaving halfway would leave photos of the old and the new scan together.
+let saving = false
+const stayWhileSaving = () => {
+  if (!saving) return true
+  notifyDevice('warning', 'Please wait until all photos are saved.')
+  return false
+}
+onBeforeRouteLeave(stayWhileSaving)
+onBeforeRouteUpdate(stayWhileSaving)
+const warnOnClose = (event) => {
+  if (saving) event.preventDefault()
+}
+onMounted(() => window.addEventListener('beforeunload', warnOnClose))
+
+onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', warnOnClose)
+  closed = true
+  closePulledPhotos()
+})
+
+const storedImages = () =>
+  (props.isPostAssessment ? postImages.value : assessmentData.value.images) || []
+
+const notifyDevice = (type, message) => Notify.create({ type, message, timeout: 6000 })
+
+function confirmReplace() {
+  if (!storedImages().length && !uploader.value?.files.length) return Promise.resolve(true)
+  return new Promise((resolve) => {
+    $q.dialog({
+      title: 'Replace the saved photos?',
+      message: 'This scan already has photos. The new photos will replace them.',
+      cancel: { flat: true, noCaps: true },
+      ok: { label: 'Take new photos', noCaps: true, unelevated: true },
+      persistent: true,
+    })
+      .onOk(() => resolve(true))
+      .onCancel(() => resolve(false))
+  })
+}
+
+/** Runs one scanner request, and returns what is needed to fetch its photos. */
+async function requestScan(path) {
+  const user = JSON.parse(LocalStorage.getItem('user') || 'null')
+  const { data } = await api.get(`/device/${path}/${user?.clinic_id}`)
+  if (!data.results?.scan_token) {
+    // The clinic's Mac or this login cannot send photos: they are only in the Mac's folder.
+    notifyDevice('positive', data.message)
+    return null
+  }
+  return data.results
+}
+
+const fetchPhotos = (scan) =>
+  fetchScanFiles(api, scan, (number, total) => {
+    deviceStatus.value = `Getting photo ${number} of ${total} from the scanner…`
+    deviceProgress.value = number / total / 2
+  })
+
+async function withDevice(action) {
+  if (!props.saveImage || !assessmentData.value?.id) {
+    notifyDevice(
+      'warning',
+      props.isPostAssessment
+        ? 'Select the treatment session first.'
+        : 'The assessment is not saved yet. Go back and open this step again.',
+    )
+    return
+  }
   loading.value = true
-  let user = LocalStorage.getItem('user')
-  user = JSON.parse(user)
-  await api
-    .get(`/device/connect/${user?.clinic_id}`)
-    .then((response) => {
-      Notify.create({
-        type: 'positive',
-        message: response.data.message,
-      })
-      loading.value = false
-    })
-    .catch((e) => {
-      console.log(e)
-      Notify.create({
-        type: 'negative',
-        message: e.response.data.message,
-      })
-      loading.value = false
-    })
+  deviceProgress.value = 0
+  try {
+    await action()
+  } catch (error) {
+    console.error(error)
+    notifyDevice('negative', await deviceErrorMessage(error))
+  } finally {
+    deviceStatus.value = ''
+    loading.value = false
+  }
+}
+
+async function saveTasks(tasks) {
+  // Never continue into another client's assessment or another session.
+  const target = [assessmentData.value.id, sessionId.value].join()
+  const stillHere = () => {
+    if (closed || target !== [assessmentData.value.id, sessionId.value].join()) {
+      throw scanTargetChanged()
+    }
+  }
+  stillHere()
+
+  saving = true
+  failedTasks.value = await saveScanTasks(tasks, {
+    getStored: storedImages,
+    upload: (file) => {
+      stillHere()
+      return props.saveImage(file)
+    },
+    remove: (image) => {
+      stillHere()
+      return deleteStoredImage(image.id)
+    },
+    onProgress: (number, total) => {
+      deviceStatus.value = `Saving photo ${number} of ${total}…`
+      deviceProgress.value = 0.5 + number / total / 2
+    },
+  }).finally(() => {
+    saving = false
+  })
+  if (!failedTasks.value.length) notifyDevice('positive', 'All photos are saved. Please check them.')
+}
+
+async function connectDevice() {
+  if (!(await confirmReplace())) return
+  await withDevice(async () => {
+    deviceStatus.value = 'Taking photos. This takes about a minute…'
+    const scan = await requestScan('connect')
+    if (!scan) return
+    failedTasks.value = []
+    await saveTasks(createSaveTasks(await fetchPhotos(scan)))
+  })
 }
 
 async function manualPullImages() {
-  loading.value = true
-  let user = LocalStorage.getItem('user')
-  user = JSON.parse(user)
-  await api
-    .get(`/device/pull-last-images/${user?.clinic_id}`)
-    .then((response) => {
-      Notify.create({
-        type: 'positive',
-        message: response.data.message,
-      })
-      loading.value = false
-    })
-    .catch((e) => {
-      console.log(e)
-      Notify.create({
-        type: 'negative',
-        message: e.response.data.message,
-      })
-      loading.value = false
-    })
+  await withDevice(async () => {
+    deviceStatus.value = 'Looking for the last scan…'
+    const scan = await requestScan('pull-last-images')
+    if (!scan) return
+    const files = await fetchPhotos(scan)
+    if (closed) return
+    pulledPhotos.value = files.map((file) => ({ file, url: URL.createObjectURL(file) }))
+  })
 }
+
+function closePulledPhotos() {
+  pulledPhotos.value.forEach((photo) => URL.revokeObjectURL(photo.url))
+  pulledPhotos.value = []
+}
+
+async function savePulledPhotos() {
+  const files = pulledPhotos.value.map((photo) => photo.file)
+  closePulledPhotos()
+  failedTasks.value = []
+  await withDevice(() => saveTasks(createSaveTasks(files)))
+}
+
+const retryFailed = () => withDevice(() => saveTasks(failedTasks.value))
 
 function addUniqueFiles(newFiles) {
   // Clear existing files to prevent duplication and sync with props
@@ -415,38 +588,43 @@ async function startProcessing() {
   }
 }
 
+/** Deletes a stored image on the server and from the assessment on screen. */
+async function deleteStoredImage(imageId) {
+  if (props.isPostAssessment && sessionId.value) {
+    await api.delete(`/treatment-sessions/${sessionId.value}/images/${imageId}`)
+    if (assessmentData.value?.treatment_sessions?.treatments) {
+      const treatment = assessmentData.value.treatment_sessions.treatments.find(
+        (t) => t.id === sessionId.value
+      )
+      if (treatment && treatment.post_images) {
+        treatment.post_images = treatment.post_images.filter((img) => img.id !== imageId)
+      }
+    }
+  } else {
+    const type = props.isPostAssessment ? 'post' : 'pre'
+    await api.delete(`/assessments/${assessmentData.value.id}/images/${imageId}/${type}`)
+    if (props.isPostAssessment) {
+      if (assessmentData.value.post_images) {
+        assessmentData.value.post_images = assessmentData.value.post_images.filter(
+          (img) => img.id !== imageId
+        )
+      }
+    } else {
+      if (assessmentData.value.images) {
+        assessmentData.value.images = assessmentData.value.images.filter(
+          (img) => img.id !== imageId
+        )
+      }
+    }
+  }
+}
+
 async function removeFile(file, scope) {
   try {
     // ✅ 1️⃣ If it’s an already uploaded image
     if (file.__uploaded && file.__key) {
       // ✅ 2️⃣ Call backend API to delete the image
-      if (sessionId.value) {
-        await api.delete(`/treatment-sessions/${sessionId.value}/images/${file.__key}`)
-        if (assessmentData.value?.treatment_sessions?.treatments) {
-          const treatment = assessmentData.value.treatment_sessions.treatments.find(
-            (t) => t.id === sessionId.value
-          )
-          if (treatment && treatment.post_images) {
-            treatment.post_images = treatment.post_images.filter((img) => img.id !== file.__key)
-          }
-        }
-      } else {
-        const type = props.isPostAssessment ? 'post' : 'pre'
-        await api.delete(`/assessments/${assessmentData.value.id}/images/${file.__key}/${type}`)
-        if (props.isPostAssessment) {
-          if (assessmentData.value.post_images) {
-            assessmentData.value.post_images = assessmentData.value.post_images.filter(
-              (img) => img.id !== file.__key
-            )
-          }
-        } else {
-          if (assessmentData.value.images) {
-            assessmentData.value.images = assessmentData.value.images.filter(
-              (img) => img.id !== file.__key
-            )
-          }
-        }
-      }
+      await deleteStoredImage(file.__key)
 
       // ✅ 3️⃣ Remove visually from uploader
       scope.removeFile(file)
