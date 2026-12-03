@@ -36,7 +36,7 @@ test('fetches every photo under its light name', async () => {
   const api = { get: async (url, options) => (urls.push([url, options.responseType]), { data: new Blob(['jpeg']) }) }
   const result = await fetchScanFiles(api, { scan_token: 'tok', images: NAMES })
   assert.deepEqual(result.map((file) => file.name), NAMES)
-  assert.deepEqual(urls[3], ['/device/scan-image/tok/woods_uv.jpg', 'blob'])
+  assert.deepEqual(urls[3], ['/device/scan-image/tok/woods_uv', 'blob'])
 })
 
 test('saves a first scan', async () => {
