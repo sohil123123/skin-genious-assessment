@@ -121,6 +121,7 @@
             v-model:startProcessingStep="startProcessingStep"
             :assessmentData="assessmentData"
             :processingMessage="processingMessage"
+            :saveImage="(file) => store.storeFaceImages(file, 'pre')"
             @process="handleProcess"
           />
           <DiagnosisComponent
@@ -165,6 +166,11 @@
             :isPostAssessment="true"
             :assessmentData="assessmentData"
             v-model:startProcessingStep="startProcessingStep"
+            :saveImage="
+              isPairedFacialCourse(assessmentData) && !sessionId
+                ? null
+                : (file) => store.storeFaceImages(file, 'post', sessionId)
+            "
             @process="handleProcess"
           />
 

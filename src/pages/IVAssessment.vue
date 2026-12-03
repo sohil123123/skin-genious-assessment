@@ -119,6 +119,7 @@
             v-model:startProcessingStep="startProcessingStep"
             :assessmentData="formData"
             :processingMessage="processingMessage"
+            :saveImage="(file) => store.storeFaceImages(file, 'pre')"
             @process="handleProcess"
           />
 
