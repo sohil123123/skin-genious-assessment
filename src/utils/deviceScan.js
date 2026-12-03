@@ -17,7 +17,8 @@ export async function fetchScanFiles(api, { scan_token, images }, onProgress = (
   const files = []
   for (const name of images) {
     onProgress(files.length + 1, images.length)
-    const { data } = await api.get(`/device/scan-image/${scan_token}/${name}`, {
+    // Without ".jpg": the web server would look for a file instead of asking the CRM.
+    const { data } = await api.get(`/device/scan-image/${scan_token}/${fileStem(name)}`, {
       responseType: 'blob',
     })
     files.push(new File([data], name, { type: 'image/jpeg' }))
