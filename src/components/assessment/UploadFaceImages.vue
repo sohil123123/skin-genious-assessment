@@ -117,28 +117,12 @@
     </div>
   </div>
 
-  <div v-if="startProcessingStep">
-    <div class="container" id="scan-animation">
-      <q-card
-        v-if="assessmentData?.name"
-        flat
-        bordered
-        class="q-mx-auto q-mb-lg"
-        style="max-width: 500px"
-      >
-        <q-card-section class="bg-grey-1 q-py-sm q-px-md flex items-center justify-between">
-          <div class="flex items-center gap-2">
-            <q-icon name="person" size="20px" color="primary" />
-            <span class="text-subtitle2 text-weight-medium text-dark text-left">
-              Processing scan for: <strong class="text-black">{{ assessmentData.name }}</strong>
-            </span>
-          </div>
-        </q-card-section>
-      </q-card>
-      <h6 class="heading">{{ processingMessage }}</h6>
-      <div class="scanner"></div>
-    </div>
-  </div>
+  <AiProcessing
+    v-if="startProcessingStep"
+    :clientName="assessmentData?.name || ''"
+    :message="processingMessage"
+    :photos="processedPhotos"
+  />
 
   <q-banner
     v-if="unfinishedScan && !loading"
@@ -230,8 +214,8 @@
     </q-card>
   </q-dialog>
 
-  <!-- Start Face Scan Button -->
-  <div class="flex justify-center q-mt-lg q-gutter-sm">
+  <!-- Hidden while the AI works: a new capture would replace the photos it is reading -->
+  <div v-if="!startProcessingStep" class="flex justify-center q-mt-lg q-gutter-sm">
     <q-btn
       label="Connect To Device"
       :loading="loading"
@@ -253,7 +237,7 @@
     />
 
     <q-btn
-      v-if="uploader?.files.length > 0 && !startProcessingStep"
+      v-if="uploader?.files.length > 0"
       label="⚡ Process Scanned Results"
       :disable="loading || !!unfinishedScan"
       rounded
@@ -271,6 +255,7 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 // import { useCommonStore } from 'src/stores/commonStore'
 import { api } from 'src/boot/axios'
 import config from 'src/config.js'
+import AiProcessing from 'src/components/assessment/AiProcessing.vue'
 import DeviceScanLoader from 'src/components/assessment/DeviceScanLoader.vue'
 import { Notify, LocalStorage } from 'quasar'
 import {
@@ -542,7 +527,15 @@ watch(
   () => [hiddenKey.value, storedIds().join()].join('|'),
   () => {
     const busy = loading.value || unfinishedScan.value || startProcessingStep.value
-    if (!hiddenKey.value || hiddenPhotos.value.length || busy) return
+    if (!hiddenKey.value || busy) return
+    if (hiddenPhotos.value.length) {
+      // All photos of the shown scan were removed by hand: show the other scan again.
+      const ids = storedIds()
+      if (ids.some((id) => !hiddenIds.value.includes(id))) return
+      const back = previousIds.value.some((id) => ids.includes(id)) ? previousIds.value : ids
+      keepHidden({ hidden: ids.filter((id) => !back.includes(id)) })
+      return
+    }
     const separated = separateScans(storedImages(), scannerLights())
     if (separated) keepHidden(separated)
   },
@@ -801,7 +794,19 @@ const getPreviewUrl = (file) => (file.__uploaded ? file.url : URL.createObjectUR
 //   return base64List
 // }
 
+const processedPhotos = ref([]) // the photos on the screen while the AI works
+function clearProcessedPhotos() {
+  processedPhotos.value.forEach(({ url }) => url.startsWith('blob:') && URL.revokeObjectURL(url))
+  processedPhotos.value = []
+}
+watch(startProcessingStep, (busy) => {
+  if (!busy) clearProcessedPhotos()
+})
+onBeforeUnmount(clearProcessedPhotos)
+
 async function startProcessing() {
+  if (loading.value || startProcessingStep.value) return
+
   // One scan only, one photo per light: never send the AI photos of two scans.
   const lights = scannerLights().length
   const shown = uploader.value?.files.length || 0
@@ -815,6 +820,10 @@ async function startProcessing() {
 
   if (hiddenPhotos.value.length && !(await deleteHiddenPhotos())) return
 
+  processedPhotos.value = (uploader.value?.files || []).map((file) => ({
+    label: lightLabel(fileStem(file.__uploaded ? file.url : file.name)),
+    url: getPreviewUrl(file),
+  }))
   startProcessingStep.value = true
   await nextTick()
   // const base64Images = await prepareUploaderImages(uploader)
@@ -829,6 +838,7 @@ async function startProcessing() {
     // 🔹 Option 1: Only emit new binary files (for upload)
     emit('process', newFiles)
   } else {
+    startProcessingStep.value = false
     console.warn('Uploader not ready or has no files')
   }
 }
