@@ -137,17 +137,30 @@
   </div>
 
   <q-banner
-    v-if="failedTasks.length && !loading"
+    v-if="unfinishedScan && !loading"
     rounded
     class="bg-orange-1 text-orange-10 q-mx-auto q-mt-md"
     style="max-width: 640px"
   >
-    {{ failedTasks.length }} photo(s) could not be saved:
-    {{ failedTasks.map((task) => task.file.name).join(', ') }}. Save them before processing, so that
-    photos of two scans are not mixed.
+    {{ unfinishedScan.length }} photo(s) could not be saved:
+    {{ unfinishedScan.map((file) => file.name).join(', ') }}. Retry before processing, so that photos
+    of two scans are not mixed.
     <template v-slot:action>
-      <q-btn flat no-caps label="I will add them by hand" @click="failedTasks = []" />
-      <q-btn flat no-caps label="Retry" @click="retryFailed" />
+      <q-btn flat no-caps label="I will correct it by hand" @click="correctByHand" />
+      <q-btn flat no-caps label="Retry" @click="retryScan" />
+    </template>
+  </q-banner>
+
+  <q-banner
+    v-else-if="hiddenPhotos.length && !loading && !startProcessingStep"
+    rounded
+    class="bg-grey-2 text-grey-9 q-mx-auto q-mt-md"
+    style="max-width: 640px"
+  >
+    {{ hiddenPhotos.length }} older photo(s) are hidden. They will be deleted permanently when you
+    process the new scan.
+    <template v-slot:action>
+      <q-btn flat no-caps label="Show them again" @click="keepHidden([])" />
     </template>
   </q-banner>
 
@@ -158,6 +171,9 @@
         <div class="text-h6">Are these photos of {{ assessmentData?.name || 'this client' }}?</div>
         <div class="text-body2 text-grey-7">
           This is the last scan on the scanner. Save it only if it belongs to this client.
+          <template v-if="storedImages().length">
+            The photos that are here now will be hidden, and deleted when you process the scan.
+          </template>
         </div>
       </q-card-section>
       <q-card-section class="row q-col-gutter-sm">
@@ -204,7 +220,7 @@
     <q-btn
       v-if="uploader?.files.length > 0 && !startProcessingStep"
       label="⚡ Process Scanned Results"
-      :disable="loading || failedTasks.length > 0"
+      :disable="loading || !!unfinishedScan"
       rounded
       no-caps
       size="18px"
@@ -219,12 +235,12 @@ import { ref, nextTick, watch, onMounted, onBeforeUnmount, computed } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 // import { useCommonStore } from 'src/stores/commonStore'
 import { api } from 'src/boot/axios'
-import { Notify, LocalStorage, useQuasar } from 'quasar'
+import config from 'src/config.js'
+import { Notify, LocalStorage } from 'quasar'
 import {
-  createSaveTasks,
   deviceErrorMessage,
   fetchScanFiles,
-  saveScanTasks,
+  forEachPhoto,
   scanTargetChanged,
 } from 'src/utils/deviceScan.js'
 
@@ -376,10 +392,9 @@ watch(
 
 // --- Scanner capture -------------------------------------------------------
 
-const $q = useQuasar()
 const deviceStatus = ref('')
 const deviceProgress = ref(0)
-const failedTasks = ref([])
+const unfinishedScan = ref(null) // files of the new scan that could not be stored
 const pulledPhotos = ref([])
 let closed = false
 
@@ -408,19 +423,48 @@ const storedImages = () =>
 
 const notifyDevice = (type, message) => Notify.create({ type, message, timeout: 6000 })
 
-function confirmReplace() {
-  if (!storedImages().length && !uploader.value?.files.length) return Promise.resolve(true)
-  return new Promise((resolve) => {
-    $q.dialog({
-      title: 'Replace the saved photos?',
-      message: 'This scan already has photos. The new photos will replace them.',
-      cancel: { flat: true, noCaps: true },
-      ok: { label: 'Take new photos', noCaps: true, unelevated: true },
-      persistent: true,
-    })
-      .onOk(() => resolve(true))
-      .onCancel(() => resolve(false))
-  })
+// Photos of older scans. A new scan hides them; they are deleted only when the new
+// scan is processed. The browser remembers them, so a reload does not mix two scans.
+const hiddenIds = ref([])
+const hiddenKey = computed(() =>
+  assessmentData.value?.id
+    ? ['hidden-scan', assessmentData.value.id, props.isPostAssessment ? 'post' : 'pre']
+        .concat((props.isPostAssessment && sessionId.value) || [])
+        .join('-')
+    : null,
+)
+const hiddenPhotos = computed(() => storedImages().filter((image) => hiddenIds.value.includes(image.id)))
+
+function keepHidden(ids) {
+  hiddenIds.value = ids
+  if (!hiddenKey.value) return
+  if (ids.length) LocalStorage.set(hiddenKey.value, ids)
+  else LocalStorage.remove(hiddenKey.value)
+}
+
+const loadHidden = () => {
+  hiddenIds.value = (hiddenKey.value && LocalStorage.getItem(hiddenKey.value)) || []
+}
+watch(hiddenKey, loadHidden, { immediate: true })
+watch(hiddenIds, () => {
+  if (!uploader.value) return
+  const unsaved = uploader.value.files.filter((file) => !file.__uploaded)
+  addUniqueFiles([
+    ...storedImages().map((image) => ({
+      __key: image.id,
+      name: image.name,
+      url: image.url,
+      __uploaded: true,
+      size: 0,
+      type: 'image/jpeg',
+    })),
+    ...unsaved,
+  ])
+})
+
+function correctByHand() {
+  unfinishedScan.value = null
+  loadHidden()
 }
 
 /** Runs one scanner request, and returns what is needed to fetch its photos. */
@@ -464,45 +508,94 @@ async function withDevice(action) {
   }
 }
 
-async function saveTasks(tasks) {
-  // Never continue into another client's assessment or another session.
-  const target = [assessmentData.value.id, sessionId.value].join()
-  const stillHere = () => {
-    if (closed || target !== [assessmentData.value.id, sessionId.value].join()) {
-      throw scanTargetChanged()
-    }
+/** Throws when the screen has moved on to another client or another session. */
+function guardTarget() {
+  const target = hiddenKey.value
+  return () => {
+    if (closed || target !== hiddenKey.value) throw scanTargetChanged()
   }
-  stillHere()
+}
 
+async function whileSaving(action) {
   saving = true
-  failedTasks.value = await saveScanTasks(tasks, {
-    getStored: storedImages,
-    upload: (file) => {
-      stillHere()
-      return props.saveImage(file)
-    },
-    remove: (image) => {
-      stillHere()
-      return deleteStoredImage(image.id)
-    },
-    onProgress: (number, total) => {
-      deviceStatus.value = `Saving photo ${number} of ${total}…`
-      deviceProgress.value = 0.5 + number / total / 2
-    },
-  }).finally(() => {
+  try {
+    return await action()
+  } finally {
     saving = false
-  })
-  if (!failedTasks.value.length) notifyDevice('positive', 'All photos are saved. Please check them.')
+  }
+}
+
+/** Stores the photos. `older` are the ids of the photos they take the place of. */
+async function saveScan(files, older) {
+  const stillHere = guardTarget()
+  stillHere()
+  unfinishedScan.value = null
+  hiddenIds.value = older
+
+  const failed = await whileSaving(() =>
+    forEachPhoto(
+      files,
+      (file) => {
+        stillHere()
+        return props.saveImage(file)
+      },
+      (number, total) => {
+        deviceStatus.value = `Saving photo ${number} of ${total}…`
+        deviceProgress.value = 0.5 + number / total / 2
+      },
+    ),
+  )
+  if (failed.length) {
+    unfinishedScan.value = failed
+    return
+  }
+  // Remembered only now: an incomplete scan must not take the place of a complete one.
+  keepHidden(older)
+  notifyDevice('positive', 'All photos are saved. Please check them.')
+}
+
+const storedIds = () => storedImages().map((image) => image.id)
+
+/** Deletes the hidden photos for good. False when some are still there. */
+async function deleteHiddenPhotos() {
+  const stillHere = guardTarget()
+  loading.value = true
+  try {
+    const failed = await whileSaving(() =>
+      forEachPhoto(
+        hiddenPhotos.value,
+        (image) => {
+          stillHere()
+          return deleteStoredImage(image.id)
+        },
+        (number, total) => {
+          deviceStatus.value = `Removing old photo ${number} of ${total}…`
+          deviceProgress.value = number / total
+        },
+      ),
+    )
+    if (failed.length) {
+      notifyDevice(
+        'negative',
+        `${failed.length} older photo(s) could not be removed. Press Process Scanned Results again.`,
+      )
+      return false
+    }
+    keepHidden([])
+    return true
+  } finally {
+    deviceStatus.value = ''
+    loading.value = false
+  }
 }
 
 async function connectDevice() {
-  if (!(await confirmReplace())) return
   await withDevice(async () => {
     deviceStatus.value = 'Taking photos. This takes about a minute…'
     const scan = await requestScan('connect')
     if (!scan) return
-    failedTasks.value = []
-    await saveTasks(createSaveTasks(await fetchPhotos(scan)))
+    const files = await fetchPhotos(scan)
+    await saveScan(files, storedIds())
   })
 }
 
@@ -525,15 +618,15 @@ function closePulledPhotos() {
 async function savePulledPhotos() {
   const files = pulledPhotos.value.map((photo) => photo.file)
   closePulledPhotos()
-  failedTasks.value = []
-  await withDevice(() => saveTasks(createSaveTasks(files)))
+  await withDevice(() => saveScan(files, storedIds()))
 }
 
-const retryFailed = () => withDevice(() => saveTasks(failedTasks.value))
+const retryScan = () => withDevice(() => saveScan(unfinishedScan.value, hiddenIds.value))
 
 function addUniqueFiles(newFiles) {
   // Clear existing files to prevent duplication and sync with props
-  uploader.value.files.splice(0, uploader.value.files.length, ...newFiles)
+  const visible = newFiles.filter((file) => !hiddenIds.value.includes(file.__key))
+  uploader.value.files.splice(0, uploader.value.files.length, ...visible)
 }
 
 // Utility functions
@@ -570,6 +663,23 @@ const getPreviewUrl = (file) => (file.__uploaded ? file.url : URL.createObjectUR
 // }
 
 async function startProcessing() {
+  // One scan only, one photo per light: never send the AI photos of two scans.
+  const client = JSON.parse(LocalStorage.getItem('user') || 'null')
+  const machine = String(
+    assessmentData.value.face_scan_machine || client?.face_scan_machine || '6',
+  ).charAt(0)
+  const lights = (config.IMAGES_ORDER[machine] || config.IMAGES_ORDER['6']).length
+  const shown = uploader.value?.files.length || 0
+  if (shown > lights) {
+    notifyDevice(
+      'warning',
+      `There are ${shown} photos, but one scan has ${lights}. Remove the extra photos and try again.`,
+    )
+    return
+  }
+
+  if (hiddenPhotos.value.length && !(await deleteHiddenPhotos())) return
+
   startProcessingStep.value = true
   await nextTick()
   // const base64Images = await prepareUploaderImages(uploader)

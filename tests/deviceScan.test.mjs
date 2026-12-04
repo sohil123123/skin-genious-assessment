@@ -1,35 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  createSaveTasks,
   deviceErrorMessage,
   fetchScanFiles,
-  saveScanTasks,
+  forEachPhoto,
   scanTargetChanged,
 } from '../src/utils/deviceScan.js'
 
 const NAMES = ['surface_polarized.jpg', 'subsurface_polarized.jpg', 'white.jpg', 'woods_uv.jpg', 'red.jpg']
 const files = () => NAMES.map((name) => new File(['x'], name))
-
-function server(stored = []) {
-  let id = 100
-  const s = { stored: [...stored], failUpload: null, failRemove: null }
-  s.actions = {
-    getStored: () => s.stored,
-    upload: async (file) => {
-      if (s.failUpload === file.name) throw new Error('upload')
-      s.stored = [...s.stored, { id: ++id, name: file.name.slice(0, -4), url: `https://crm/storage/${id}/${file.name}` }]
-    },
-    remove: async (image) => {
-      if (s.failRemove === image.id) throw new Error('remove')
-      s.stored = s.stored.filter((item) => item.id !== image.id)
-    },
-  }
-  return s
-}
-const names = (s) => s.stored.map((image) => image.name).sort()
-const expected = NAMES.map((name) => name.slice(0, -4)).sort()
-const old = NAMES.map((name, i) => ({ id: i + 1, name: name.slice(0, -4), url: `https://crm/storage/${i + 1}/${name}?v=1` }))
 
 test('fetches every photo under its light name', async () => {
   const urls = []
@@ -39,50 +18,27 @@ test('fetches every photo under its light name', async () => {
   assert.deepEqual(urls[3], ['/device/scan-image/tok/woods_uv', 'blob'])
 })
 
-test('saves a first scan', async () => {
-  const s = server()
-  assert.deepEqual(await saveScanTasks(createSaveTasks(files()), s.actions), [])
-  assert.deepEqual(names(s), expected)
-})
-
-test('a new scan replaces the old one, one photo per light', async () => {
-  const s = server(old)
-  assert.deepEqual(await saveScanTasks(createSaveTasks(files()), s.actions), [])
-  assert.deepEqual(names(s), expected)
-  assert.ok(s.stored.every((image) => image.id > 100))
-})
-
-test('a failed upload keeps the old photo and can be retried', async () => {
-  const s = server(old)
-  s.failUpload = 'white.jpg'
-  const failed = await saveScanTasks(createSaveTasks(files()), s.actions)
-  assert.deepEqual(failed.map((task) => task.file.name), ['white.jpg'])
-  assert.deepEqual(names(s), expected)
-  s.failUpload = null
-  assert.deepEqual(await saveScanTasks(failed, s.actions), [])
-  assert.deepEqual(names(s), expected)
-  assert.ok(s.stored.every((image) => image.id > 100))
-})
-
-test('a failed removal is retried without uploading again', async () => {
-  const s = server(old)
-  s.failRemove = 3
-  const failed = await saveScanTasks(createSaveTasks(files()), s.actions)
-  assert.equal(s.stored.length, 6)
-  s.failRemove = null
-  assert.deepEqual(await saveScanTasks(failed, s.actions), [])
-  assert.deepEqual(names(s), expected)
+test('one failed photo does not stop the others, and only it is returned for a retry', async () => {
+  const done = []
+  const progress = []
+  const save = (broken) => async (file) => {
+    if (file.name === broken) throw new Error('upload')
+    done.push(file.name)
+  }
+  const failed = await forEachPhoto(files(), save('white.jpg'), (number, total) => progress.push(`${number}/${total}`))
+  assert.deepEqual(failed.map((file) => file.name), ['white.jpg'])
+  assert.deepEqual(progress, ['1/5', '2/5', '3/5', '4/5', '5/5'])
+  assert.deepEqual(await forEachPhoto(failed, save(null)), [])
+  assert.deepEqual([...done].sort(), [...NAMES].sort())
 })
 
 test('stops at once when the screen moved to another client', async () => {
-  const s = server()
   let count = 0
-  const upload = async (file) => {
+  const action = async () => {
     if (++count === 3) throw scanTargetChanged()
-    return s.actions.upload(file)
   }
-  await assert.rejects(saveScanTasks(createSaveTasks(files()), { ...s.actions, upload }), { name: 'ScanTargetChanged' })
-  assert.equal(s.stored.length, 2)
+  await assert.rejects(forEachPhoto(files(), action), { name: 'ScanTargetChanged' })
+  assert.equal(count, 3)
 })
 
 test('shows the message of the scanner', async () => {
