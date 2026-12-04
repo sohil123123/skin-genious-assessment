@@ -168,7 +168,7 @@
         color="black"
         label="Previous"
         icon="arrow_back"
-        :disable="isFirstStep"
+        :disable="isFirstStep || startProcessingStep"
         rounded
         @click="goPrev"
         v-if="currentStep !== 'selection'"
@@ -182,6 +182,7 @@
           label="Cancel"
           flat
           color="grey-7"
+          :disable="startProcessingStep"
           @click="cancelAssessment"
         />
         <q-btn
@@ -190,6 +191,7 @@
           label="Next"
           icon-right="arrow_forward"
           color="teal"
+          :disable="startProcessingStep"
           @click="goNext"
         />
         <q-btn
@@ -208,6 +210,7 @@
 <script setup>
 import { ref, onMounted, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useProcessingLock } from 'src/composables/useProcessingLock'
 import { useIVAssessmentStore } from 'src/stores/ivAssessmentStore'
 import { storeToRefs } from 'pinia'
 import { Loading, Notify, useQuasar, LocalStorage } from 'quasar'
@@ -261,6 +264,7 @@ const isLastStep = computed(() => steps.value.indexOf(currentStep.value) === ste
 
 const startProcessingStep = ref(false)
 const processingMessage = ref('')
+useProcessingLock(startProcessingStep)
 
 const faceImages = ref([])
 const ivScores = ref({})
@@ -823,9 +827,26 @@ function navigateToStep(step) {
   })
 }
 
+let closeFailure = () => {}
+
+/** Back to the photos, so that staff can try again. */
+function processingFailed(message) {
+  startProcessingStep.value = false
+  closeFailure = Notify.create({
+    type: 'negative',
+    message: message || 'The scan could not be analysed.',
+    caption: 'Press Process Scanned Results to try again.',
+    position: 'top', // the bottom is where the buttons are
+    timeout: 12000,
+    actions: [{ icon: 'close', color: 'white', round: true }],
+  })
+}
+
 const handleProcess = async (files) => {
+  closeFailure()
+  processingMessage.value = 'Preparing the photos'
   try {
-    await handleIVScoring(files)
+    if (!(await handleIVScoring(files))) return
     Notify.create({
       type: 'positive',
       message: 'IV 8-Axes calculated successfully.',
@@ -842,18 +863,9 @@ const handleProcess = async (files) => {
   } catch (e) {
     console.error(e)
     Loading.hide()
-    Notify.create({
-      type: 'negative',
-      message: 'Failed to calculate IV 8-Axes.',
-      timeout: 0,
-      actions: [
-        {
-          icon: 'close',
-          color: 'white',
-          round: true,
-        },
-      ],
-    })
+    processingFailed('Failed to calculate IV 8-Axes.')
+  } finally {
+    processingMessage.value = ''
   }
 }
 
@@ -870,19 +882,8 @@ async function handleIVScoring(files) {
   const apiResponse = await callApiForIVScoring(formData.value, files)
 
   if (apiResponse.error) {
-    startProcessingStep.value = false
-    Notify.create({
-      type: 'negative',
-      message: apiResponse.error.message,
-      timeout: 3000,
-      actions: [
-        {
-          icon: 'close',
-          color: 'white',
-          round: true,
-        },
-      ],
-    })
+    processingFailed(apiResponse.error.message)
+    return false
   } else {
     startProcessingStep.value = false
     formData.value.parameters_with_abnormal_scores = apiResponse
@@ -903,6 +904,7 @@ async function handleIVScoring(files) {
         apiResponse.scores.BHS.score_0_100
     }
     submit(['parameters_with_abnormal_scores', 'iv_inputs'])
+    return true
   }
 }
 
@@ -915,8 +917,6 @@ async function callApiForIVScoring(data, images) {
   )
   formData.value.conversation_id = convId
   submit(['conversation_id'])
-
-  processingMessage.value = 'Uploading images to OpenAI...'
 
   //INFO: STAGE 1
   await uploadImageFileToOpenAI(images, 'pre')
@@ -1009,11 +1009,12 @@ async function callApiForIVScoring(data, images) {
       content,
     },
   ]
-  processingMessage.value = 'Processing scanned images...'
+  processingMessage.value = 'Reading the skin in the photos'
   const result = await runResponse(convId, input)
+  if (result?.error) return result
 
   //INFO: STAGE 2 & 3 (Deterministic)
-  processingMessage.value = 'Calculating skin scores...'
+  processingMessage.value = 'Calculating the skin scores'
   const result3 = calculateSkinScores(result)
   return result3
 }

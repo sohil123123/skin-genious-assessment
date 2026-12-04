@@ -167,6 +167,7 @@
             :isPostAssessment="true"
             :assessmentData="assessmentData"
             v-model:startProcessingStep="startProcessingStep"
+            :processingMessage="processingMessage"
             :saveImage="
               isPairedFacialCourse(assessmentData) && !sessionId
                 ? null
@@ -186,12 +187,17 @@
 
           <!-- Navigation Buttons -->
           <div class="q-mt-lg flex justify-between" v-if="currentStep !== 'selection'">
-            <q-btn color="black" label="Previous" :disable="isFirstStep" @click="goPrev" />
+            <q-btn
+              color="black"
+              label="Previous"
+              :disable="isFirstStep || startProcessingStep"
+              @click="goPrev"
+            />
             <q-btn
               v-if="!isLastStep"
               color="positive"
               label="Next"
-              :disable="isLastStep"
+              :disable="isLastStep || startProcessingStep"
               @click="goNext"
             />
             <q-btn
@@ -224,7 +230,9 @@ import { Loading, LocalStorage, Notify, QSpinnerFacebook, useQuasar } from 'quas
 import { useAssessmentStore } from 'src/stores/assessmentStore'
 import { storeToRefs } from 'pinia'
 import { useRoute, useRouter } from 'vue-router'
+import { useProcessingLock } from 'src/composables/useProcessingLock'
 import { api } from 'src/boot/axios'
+import { startScannerRun } from 'src/utils/scannerResult'
 import _ from 'lodash'
 import { getFacialPrompts } from 'src/utils/facial'
 import {
@@ -238,8 +246,15 @@ import {
   validateClinicTreatmentPlan,
   buildClinicGenerationContract,
 } from 'src/utils/facial/treatmentClinicRules.js'
-import { treatmentHistoryFlags, treatmentIntakeProducts, inClinicProductRecords } from 'src/utils/facial/5_light_modes/treatmentIntegration.js'
-import { buildContinuationPlanningContext, isPairedFacialCourse } from 'src/utils/facial/5_light_modes/treatmentCourseContinuation.js'
+import {
+  treatmentHistoryFlags,
+  treatmentIntakeProducts,
+  inClinicProductRecords,
+} from 'src/utils/facial/5_light_modes/treatmentIntegration.js'
+import {
+  buildContinuationPlanningContext,
+  isPairedFacialCourse,
+} from 'src/utils/facial/5_light_modes/treatmentCourseContinuation.js'
 import { encode } from '@toon-format/toon'
 import config from 'src/config.js'
 
@@ -330,6 +345,7 @@ const postTreatmentImages = ref([])
 const startProcessingStep = ref(false)
 const isPostAssessment = ref(false)
 const processingMessage = ref('')
+useProcessingLock(startProcessingStep)
 
 // const diagnosis = ref(null)
 // const recommendedFullPlan = ref(null)
@@ -475,7 +491,7 @@ async function submit(field) {
       data[f] = _.cloneDeep(assessmentData.value[f])
     })
     console.log(data)
-    await store.updateAssessment(data)
+    return await store.updateAssessment(data)
   } else {
     if (userId && !assessmentData.value.id) {
       await store.createNewAssessment()
@@ -561,7 +577,27 @@ function scanImageRequestContent(orderedImages) {
   ])
 }
 
+let closeFailure = () => {}
+let scannerRun = null // the analysis the client sees on the scanner, only for the first diagnosis
+
+/** Back to the photos, so that staff can try again. */
+function processingFailed(message) {
+  startProcessingStep.value = false
+  scannerRun?.fail()
+  closeFailure = Notify.create({
+    type: 'negative',
+    message: message || 'The scan could not be analysed.',
+    caption: 'Press Process Scanned Results to try again.',
+    position: 'top', // the bottom is where the buttons are
+    timeout: 12000,
+    actions: [{ icon: 'close', color: 'white', round: true }],
+  })
+}
+
 const handleProcess = async (files) => {
+  closeFailure()
+  scannerRun = null
+  processingMessage.value = 'Preparing the photos'
   try {
     if (isPostAssessment.value) {
       await handlePostAssessment(files)
@@ -569,9 +605,10 @@ const handleProcess = async (files) => {
       await handleDiagnosis(files)
     }
   } catch (error) {
-    if (error?.name !== 'ScanImageMappingError') throw error
-    startProcessingStep.value = false
-    Notify.create({ type: 'negative', message: error.message, timeout: 6000 })
+    console.error(error)
+    processingFailed(error.response?.data?.message || error.message)
+  } finally {
+    processingMessage.value = ''
   }
 }
 
@@ -589,30 +626,21 @@ async function handleDiagnosis(files) {
     submit(['diagnosis', 'parameters_with_abnormal_scores'])
     goNext()
   } else {
+    scannerRun = startScannerRun(api, assessmentData.value.id, (message) =>
+      Notify.create({ ...message, position: 'top', timeout: 6000 }),
+    )
     const apiResponse = formatFacialClientScores(
       await callApiForDiagnosis(assessmentData.value, files),
     )
 
     if (apiResponse.error) {
-      startProcessingStep.value = false
-      Notify.create({
-        type: 'negative',
-        message: apiResponse.error.message,
-        timeout: 3000,
-        actions: [
-          {
-            icon: 'close',
-            color: 'white',
-            round: true,
-          },
-        ],
-      })
+      processingFailed(apiResponse.error.message)
     } else {
       startProcessingStep.value = false
       // diagnosis.value = apiResponse // e.g., { issues: [...], summary: '...' }
       assessmentData.value.diagnosis = apiResponse
       assessmentData.value.parameters_with_abnormal_scores = apiResponse.treatable_concerns_summary
-      submit(['diagnosis', 'parameters_with_abnormal_scores'])
+      scannerRun.result(submit(['diagnosis', 'parameters_with_abnormal_scores']))
       goNext()
     }
   }
@@ -658,21 +686,8 @@ async function handlePostAssessment(files) {
     )
 
     if (apiResponse.error) {
-      startProcessingStep.value = false
-      Notify.create({
-        type: 'negative',
-        message: apiResponse.error.message,
-        timeout: 3000,
-        actions: [
-          {
-            icon: 'close',
-            color: 'white',
-            round: true,
-          },
-        ],
-      })
+      processingFailed(apiResponse.error.message)
     } else {
-      startProcessingStep.value = false
       if (sessionId.value) {
         await store.saveTreatmentSessionPostAssessment(
           sessionId.value,
@@ -689,6 +704,7 @@ async function handlePostAssessment(files) {
         assessmentData.value.post_diagnosis = apiResponse
         submit(['post_diagnosis'])
       }
+      startProcessingStep.value = false
       goNext()
     }
   }
@@ -834,7 +850,6 @@ async function callApiForDiagnosis(data, images) {
   assessmentData.value.conversation_id = convId
   submit(['conversation_id'])
 
-  processingMessage.value = 'Uploading images to OpenAI...'
   await uploadImageFileToOpenAI(images, 'pre')
   const orderedImages = orderScanImages(assessmentData.value.images, data.face_scan_machine)
   faceImages.value = orderedImages.map(({ record }) => record.url)
@@ -858,7 +873,8 @@ async function callApiForDiagnosis(data, images) {
       ],
     },
   ]
-  processingMessage.value = 'Processing scanned images...'
+  processingMessage.value = 'Reading the skin in all photos'
+  scannerRun?.step(2)
   console.log('Conv ID:', convId)
   console.log('Diagnosis Input:', input)
   const featurePacket = await runResponse(convId, input, undefined, FACIAL_JSON_OPTIONS)
@@ -893,6 +909,8 @@ async function callApiForDiagnosis(data, images) {
     },
   ]
 
+  processingMessage.value = 'Preparing the skin report'
+  scannerRun?.step(3)
   console.log('Diagnosis Input:', input2)
   const result2 = await runResponse(convId, input2, undefined, FACIAL_JSON_OPTIONS)
   console.log('✅ Diagnosis:', result2)
@@ -1235,7 +1253,6 @@ async function callApiForPostDiagnosis(data, images) {
 
   // const base64Images = await Promise.all(images.map((url) => imageToBase64(url)))
 
-  processingMessage.value = 'Uploading images to OpenAI...'
   await uploadImageFileToOpenAI(images, 'post', sessionId.value)
 
   const targetPostImages = sessionId.value
@@ -1314,6 +1331,7 @@ Reference Scores: ${JSON.stringify(prepareFacialEngineInput(prevContext.scores))
     },
   ]
 
+  processingMessage.value = 'Comparing the skin with the last result'
   console.log('Conv ID:', convId)
   console.log('Post Assessment Input:', input)
   const result = await runResponse(convId, input, undefined, FACIAL_JSON_OPTIONS)

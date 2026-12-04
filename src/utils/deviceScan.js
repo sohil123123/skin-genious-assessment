@@ -1,7 +1,8 @@
 // Photos of a scanner capture: fetch them from the clinic's Mac (through the CRM)
-// and store them in the assessment, one per light mode.
+// and store them in the assessment.
 
-const fileStem = (name) =>
+/** The light of a photo, from its file name: woods_uv.jpg -> woods_uv */
+export const fileStem = (name) =>
   String(name || '')
     .split(/[?#]/)[0]
     .split('/')
@@ -9,11 +10,12 @@ const fileStem = (name) =>
     .replace(/\.[^.]+$/, '')
     .toLowerCase()
 
-// The stored filename decides the light mode, as in the AI request.
-const storedMode = (image) => fileStem(image.url) || fileStem(image.name)
-
 /** The photos as files, named as on the Mac (white.jpg, woods_uv.jpg, ...). */
-export async function fetchScanFiles(api, { scan_token, images }, onProgress = () => {}) {
+export async function fetchScanFiles(
+  api,
+  { scan_token, images },
+  { onProgress = () => {}, onPhoto = () => {} } = {},
+) {
   const files = []
   for (const name of images) {
     onProgress(files.length + 1, images.length)
@@ -21,42 +23,66 @@ export async function fetchScanFiles(api, { scan_token, images }, onProgress = (
     const { data } = await api.get(`/device/scan-image/${scan_token}/${fileStem(name)}`, {
       responseType: 'blob',
     })
-    files.push(new File([data], name, { type: 'image/jpeg' }))
+    const file = new File([data], name, { type: 'image/jpeg' })
+    file.scanToken = scan_token // tells the CRM which scan the photo is from, when it is stored
+    files.push(file)
+    onPhoto(file)
   }
   return files
 }
 
-export const createSaveTasks = (files) =>
-  files.map((file) => ({ file, uploaded: false, replaced: [] }))
-
 /**
- * Stores each photo, then removes the older photo of the same light: the AI
- * accepts only one per light. Returns the tasks that failed; pass them again to
- * retry, finished parts are not repeated.
+ * Runs the action for each item (a photo to store or to remove), and returns
+ * the ones that failed, to try again. One failure does not stop the others.
  */
-export async function saveScanTasks(tasks, { getStored, upload, remove, onProgress = () => {} }) {
+export async function forEachPhoto(items, action, onProgress = () => {}) {
   const failed = []
-  for (const [index, task] of tasks.entries()) {
-    onProgress(index + 1, tasks.length)
+  for (const [index, item] of items.entries()) {
+    onProgress(index + 1, items.length)
     try {
-      if (!task.uploaded) {
-        const mode = fileStem(task.file.name)
-        const replaced = getStored().filter((image) => storedMode(image) === mode)
-        await upload(task.file)
-        task.uploaded = true
-        task.replaced = replaced
-      }
-      while (task.replaced.length) {
-        await remove(task.replaced[0])
-        task.replaced.shift()
-      }
+      await action(item)
     } catch (error) {
       if (error?.name === 'ScanTargetChanged') throw error
-      console.error(`Could not save ${task.file.name}:`, error)
-      failed.push(task)
+      console.error(`${item.name}:`, error)
+      failed.push(item)
     }
   }
   return failed
+}
+
+/**
+ * Shows the other scan instead of the one that is shown now. `hidden` are the ids
+ * of all photos that are not shown, `previous` those of the scan to switch to.
+ */
+export function switchScan({ hidden, previous }, allIds) {
+  const shown = allIds.filter((id) => !hidden.includes(id))
+  return {
+    hidden: [...hidden.filter((id) => !previous.includes(id)), ...shown],
+    previous: shown,
+  }
+}
+
+/**
+ * For photos of several scans that are shown together: shows the newest only.
+ * Null unless the photos are clearly complete scans, stored one after the other;
+ * anything else is left to staff, so that photos of two scans are never combined.
+ */
+export function separateScans(images, lights) {
+  const size = lights.length
+  if (images.length <= size || images.length % size) return null
+
+  const sorted = [...images].sort((a, b) => a.id - b.id)
+  const scans = []
+  for (let i = 0; i < sorted.length; i += size) scans.push(sorted.slice(i, i + size))
+
+  const isComplete = (scan) => {
+    const found = new Set(scan.map((image) => fileStem(image.url || image.name)))
+    return lights.every((light) => found.has(light))
+  }
+  if (!scans.every(isComplete)) return null
+
+  const ids = scans.map((scan) => scan.map((image) => image.id))
+  return { hidden: ids.slice(0, -1).flat(), previous: ids.at(-2) }
 }
 
 /** Thrown when the screen has moved on to another client or session. */
