@@ -155,18 +155,34 @@
     </template>
   </q-banner>
 
-  <q-banner
+  <!-- Only one scan is shown at a time, and the shown one is processed -->
+  <div
     v-else-if="hiddenPhotos.length && !loading && !startProcessingStep"
-    rounded
-    class="bg-grey-2 text-grey-9 q-mx-auto q-mt-md"
-    style="max-width: 640px"
+    class="scan-choice q-mx-auto q-mt-md"
   >
-    {{ hiddenPhotos.length }} older photo(s) are hidden. They will be deleted permanently when you
-    process the new scan.
-    <template v-slot:action>
-      <q-btn flat no-caps label="Show them again" @click="keepHidden([])" />
+    <template v-if="otherScan">
+      <div class="text-weight-medium">This client has two scans. Which one do you want to use?</div>
+      <q-btn-toggle
+        :model-value="otherScan.isNewer ? 'older' : 'new'"
+        :options="[
+          { label: 'New scan', value: 'new', icon: 'auto_awesome' },
+          { label: 'Older scan', value: 'older', icon: 'history' },
+        ]"
+        class="scan-choice__toggle"
+        no-caps
+        unelevated
+        rounded
+        toggle-color="deep-purple-5"
+        color="white"
+        text-color="deep-purple-5"
+        @update:model-value="showOtherScan"
+      />
     </template>
-  </q-banner>
+    <div class="text-caption text-grey-8">
+      Process Scanned Results uses the {{ otherScan?.isNewer ? 'older' : 'new' }} scan shown above, and
+      permanently deletes the {{ hiddenPhotos.length }} hidden photo(s).
+    </div>
+  </div>
 
   <!-- Nothing is saved before staff have seen the photos and confirmed them -->
   <q-dialog :model-value="!!confirmSource" persistent>
@@ -262,7 +278,9 @@ import {
   fetchScanFiles,
   fileStem,
   forEachPhoto,
+  separateScans,
   scanTargetChanged,
+  switchScan,
 } from 'src/utils/deviceScan.js'
 
 const loading = ref(false)
@@ -444,6 +462,7 @@ onBeforeUnmount(() => {
 
 const storedImages = () =>
   (props.isPostAssessment ? postImages.value : assessmentData.value.images) || []
+const storedIds = () => storedImages().map((image) => image.id)
 
 const lightLabel = (light) => config.IMAGE_MODE_LABELS[light] || light.replaceAll('_', ' ')
 
@@ -479,6 +498,7 @@ const notifyDevice = (type, message) => Notify.create({ type, message, timeout: 
 // Photos of older scans. A new scan hides them; they are deleted only when the new
 // scan is processed. The browser remembers them, so a reload does not mix two scans.
 const hiddenIds = ref([])
+const previousIds = ref([]) // the hidden scan that staff can switch to
 const hiddenKey = computed(() =>
   assessmentData.value?.id
     ? ['hidden-scan', assessmentData.value.id, props.isPostAssessment ? 'post' : 'pre']
@@ -488,17 +508,46 @@ const hiddenKey = computed(() =>
 )
 const hiddenPhotos = computed(() => storedImages().filter((image) => hiddenIds.value.includes(image.id)))
 
-function keepHidden(ids) {
-  hiddenIds.value = ids
+/** The scan staff can switch to, and whether it is newer than the one shown. */
+const otherScan = computed(() => {
+  const other = hiddenPhotos.value.filter((image) => previousIds.value.includes(image.id))
+  const shown = storedImages().filter((image) => !hiddenIds.value.includes(image.id))
+  if (!other.length || !shown.length) return null
+  const newest = (images) => Math.max(...images.map((image) => image.id))
+  return { isNewer: newest(other) > newest(shown) }
+})
+
+function keepHidden({ hidden = [], previous = [] } = {}) {
+  hiddenIds.value = hidden
+  previousIds.value = previous
   if (!hiddenKey.value) return
-  if (ids.length) LocalStorage.set(hiddenKey.value, ids)
+  if (hidden.length) LocalStorage.set(hiddenKey.value, { hidden, previous })
   else LocalStorage.remove(hiddenKey.value)
 }
 
+const showOtherScan = () =>
+  keepHidden(switchScan({ hidden: hiddenIds.value, previous: previousIds.value }, storedIds()))
+
 const loadHidden = () => {
-  hiddenIds.value = (hiddenKey.value && LocalStorage.getItem(hiddenKey.value)) || []
+  const kept = (hiddenKey.value && LocalStorage.getItem(hiddenKey.value)) || {}
+  // Until December 2026 only the list of hidden ids was kept.
+  const { hidden = [], previous = [] } = Array.isArray(kept) ? { hidden: kept, previous: kept } : kept
+  hiddenIds.value = hidden
+  previousIds.value = previous
 }
 watch(hiddenKey, loadHidden, { immediate: true })
+
+// Two scans shown together, for example from another computer: show the newest only.
+watch(
+  () => [hiddenKey.value, storedIds().join()].join('|'),
+  () => {
+    const busy = loading.value || unfinishedScan.value || startProcessingStep.value
+    if (!hiddenKey.value || hiddenPhotos.value.length || busy) return
+    const separated = separateScans(storedImages(), scannerLights())
+    if (separated) keepHidden(separated)
+  },
+  { immediate: true },
+)
 watch(hiddenIds, () => {
   if (!uploader.value) return
   const unsaved = uploader.value.files.filter((file) => !file.__uploaded)
@@ -593,12 +642,13 @@ async function whileSaving(action) {
   }
 }
 
-/** Stores the photos. `older` are the ids of the photos they take the place of. */
+/** Stores the photos. `older` are the photos they take the place of, as for keepHidden. */
 async function saveScan(files, older) {
   const stillHere = guardTarget()
   stillHere()
   unfinishedScan.value = null
-  hiddenIds.value = older
+  hiddenIds.value = older.hidden
+  previousIds.value = older.previous
   confirmSource.value = ''
   deviceStage.value = 'save'
   if (!newPhotos.value.length) files.forEach(addNewPhoto)
@@ -629,8 +679,6 @@ async function saveScan(files, older) {
   notifyDevice('positive', 'All photos are saved.')
 }
 
-const storedIds = () => storedImages().map((image) => image.id)
-
 /** Deletes the hidden photos for good. False when some are still there. */
 async function deleteHiddenPhotos() {
   const stillHere = guardTarget()
@@ -657,7 +705,7 @@ async function deleteHiddenPhotos() {
       )
       return false
     }
-    keepHidden([])
+    keepHidden()
     return true
   } finally {
     deviceStage.value = ''
@@ -692,7 +740,10 @@ const acceptPhotos = () =>
   withDevice(() =>
     saveScan(
       newPhotos.value.map((photo) => photo.file),
-      storedIds(),
+      {
+        hidden: storedIds(),
+        previous: storedIds().filter((id) => !hiddenIds.value.includes(id)),
+      },
     ),
   )
 
@@ -706,7 +757,10 @@ function takeAgain() {
   connectDevice()
 }
 
-const retryScan = () => withDevice(() => saveScan(unfinishedScan.value, hiddenIds.value))
+const retryScan = () =>
+  withDevice(() =>
+    saveScan(unfinishedScan.value, { hidden: hiddenIds.value, previous: previousIds.value }),
+  )
 
 function addUniqueFiles(newFiles) {
   // Clear existing files to prevent duplication and sync with props
@@ -842,6 +896,20 @@ async function removeFile(file, scope) {
 }
 .upload-box.is-loading .custom-uploader {
   visibility: hidden;
+}
+.scan-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: 560px;
+  padding: 14px 18px;
+  border-radius: 14px;
+  background: #f5f3ff;
+  text-align: center;
+}
+.scan-choice__toggle {
+  border: 1px solid #7e57c2;
 }
 .confirm-card {
   width: 880px;

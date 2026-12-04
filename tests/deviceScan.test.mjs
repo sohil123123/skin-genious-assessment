@@ -4,7 +4,9 @@ import {
   deviceErrorMessage,
   fetchScanFiles,
   forEachPhoto,
+  separateScans,
   scanTargetChanged,
+  switchScan,
 } from '../src/utils/deviceScan.js'
 
 const NAMES = ['surface_polarized.jpg', 'subsurface_polarized.jpg', 'white.jpg', 'woods_uv.jpg', 'red.jpg']
@@ -45,6 +47,36 @@ test('stops at once when the screen moved to another client', async () => {
   }
   await assert.rejects(forEachPhoto(files(), action), { name: 'ScanTargetChanged' })
   assert.equal(count, 3)
+})
+
+const LIGHTS = ['red', 'subsurface_polarized', 'surface_polarized', 'white', 'woods_uv']
+const scan = (first, names = NAMES) =>
+  names.map((name, i) => ({ id: first + i, name: name.slice(0, -4), url: `https://crm/storage/${first + i}/${name}` }))
+
+test('switching shows one scan at a time, and back again', () => {
+  const all = [1, 2, 10, 11, 20, 21]
+  const start = { hidden: [1, 2, 10, 11], previous: [10, 11] }
+  const older = switchScan(start, all)
+  assert.deepEqual([...older.hidden].sort((a, b) => a - b), [1, 2, 20, 21])
+  assert.deepEqual(older.previous, [20, 21])
+  const back = switchScan(older, all)
+  assert.deepEqual([...back.hidden].sort((a, b) => a - b), start.hidden)
+  assert.deepEqual(back.previous, start.previous)
+})
+
+test('separates complete scans that are shown together, newest shown', () => {
+  assert.deepEqual(separateScans([...scan(20), ...scan(10)], LIGHTS), { hidden: [10, 11, 12, 13, 14], previous: [10, 11, 12, 13, 14] })
+  const three = separateScans([...scan(1), ...scan(10), ...scan(20)], LIGHTS)
+  assert.equal(three.hidden.length, 10)
+  assert.deepEqual(three.previous, [10, 11, 12, 13, 14])
+})
+
+test('never builds a scan out of two incomplete ones', () => {
+  assert.equal(separateScans(scan(1), LIGHTS), null)
+  assert.equal(separateScans([...scan(1), ...scan(10, NAMES.slice(1))], LIGHTS), null)
+  // ten photos, but the first five are not one scan
+  assert.equal(separateScans([...scan(1, NAMES.slice(0, 4)), ...scan(10), ...scan(20, NAMES.slice(0, 1))], LIGHTS), null)
+  assert.equal(separateScans([...scan(1, ['blue.jpg', 'positive.jpg', 'negative.jpg', 'uv.jpg', 'woods.jpg']), ...scan(10)], LIGHTS), null)
 })
 
 test('shows the message of the scanner', async () => {

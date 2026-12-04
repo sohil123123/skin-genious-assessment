@@ -49,6 +49,41 @@ export async function forEachPhoto(items, action, onProgress = () => {}) {
   return failed
 }
 
+/**
+ * Shows the other scan instead of the one that is shown now. `hidden` are the ids
+ * of all photos that are not shown, `previous` those of the scan to switch to.
+ */
+export function switchScan({ hidden, previous }, allIds) {
+  const shown = allIds.filter((id) => !hidden.includes(id))
+  return {
+    hidden: [...hidden.filter((id) => !previous.includes(id)), ...shown],
+    previous: shown,
+  }
+}
+
+/**
+ * For photos of several scans that are shown together: shows the newest only.
+ * Null unless the photos are clearly complete scans, stored one after the other;
+ * anything else is left to staff, so that photos of two scans are never combined.
+ */
+export function separateScans(images, lights) {
+  const size = lights.length
+  if (images.length <= size || images.length % size) return null
+
+  const sorted = [...images].sort((a, b) => a.id - b.id)
+  const scans = []
+  for (let i = 0; i < sorted.length; i += size) scans.push(sorted.slice(i, i + size))
+
+  const isComplete = (scan) => {
+    const found = new Set(scan.map((image) => fileStem(image.url || image.name)))
+    return lights.every((light) => found.has(light))
+  }
+  if (!scans.every(isComplete)) return null
+
+  const ids = scans.map((scan) => scan.map((image) => image.id))
+  return { hidden: ids.slice(0, -1).flat(), previous: ids.at(-2) }
+}
+
 /** Thrown when the screen has moved on to another client or session. */
 export function scanTargetChanged() {
   const error = new Error('The assessment was closed before all photos were saved.')
