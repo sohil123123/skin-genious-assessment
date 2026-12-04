@@ -1,7 +1,8 @@
 // Photos of a scanner capture: fetch them from the clinic's Mac (through the CRM)
 // and store them in the assessment.
 
-const fileStem = (name) =>
+/** The light of a photo, from its file name: woods_uv.jpg -> woods_uv */
+export const fileStem = (name) =>
   String(name || '')
     .split(/[?#]/)[0]
     .split('/')
@@ -10,7 +11,11 @@ const fileStem = (name) =>
     .toLowerCase()
 
 /** The photos as files, named as on the Mac (white.jpg, woods_uv.jpg, ...). */
-export async function fetchScanFiles(api, { scan_token, images }, onProgress = () => {}) {
+export async function fetchScanFiles(
+  api,
+  { scan_token, images },
+  { onProgress = () => {}, onPhoto = () => {} } = {},
+) {
   const files = []
   for (const name of images) {
     onProgress(files.length + 1, images.length)
@@ -18,7 +23,9 @@ export async function fetchScanFiles(api, { scan_token, images }, onProgress = (
     const { data } = await api.get(`/device/scan-image/${scan_token}/${fileStem(name)}`, {
       responseType: 'blob',
     })
-    files.push(new File([data], name, { type: 'image/jpeg' }))
+    const file = new File([data], name, { type: 'image/jpeg' })
+    files.push(file)
+    onPhoto(file)
   }
   return files
 }

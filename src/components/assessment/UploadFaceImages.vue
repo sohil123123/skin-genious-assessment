@@ -22,87 +22,97 @@
 
         <h2 v-if="!isPostAssessment" class="upload-title">Upload Face Scan</h2>
         <h2 v-else class="upload-title">Upload After Treatment Face Scan</h2>
-        <q-uploader
-          ref="uploader"
-          url=""
-          label="Drag & drop face images here"
-          multiple
-          accept="image/*"
-          flat
-          bordered
-          no-thumbnails
-          class="custom-uploader full-width"
-          style="width: 100%; height: 100vh"
-        >
-          <template v-slot:header></template>
+        <div class="upload-box" :class="{ 'is-loading': deviceStage }">
+          <q-uploader
+            ref="uploader"
+            url=""
+            label="Drag & drop face images here"
+            multiple
+            accept="image/*"
+            flat
+            bordered
+            no-thumbnails
+            class="custom-uploader full-width"
+            style="width: 100%; height: 100vh"
+          >
+            <template v-slot:header></template>
 
-          <template v-slot:list="scope">
-            <div
-              v-if="scope.files && scope.files.length > 0"
-              class="q-pa-md row q-col-gutter-md justify-start items-start"
-              style="flex-wrap: wrap"
-            >
-              <!-- Image card -->
+            <template v-slot:list="scope">
               <div
-                v-for="file in scope.files"
-                :key="file.__key"
-                class="column items-center q-pa-sm"
-                style="width: 150px"
+                v-if="scope.files && scope.files.length > 0"
+                class="q-pa-md row q-col-gutter-md justify-start items-start"
+                style="flex-wrap: wrap"
               >
-                <!-- Image thumbnail -->
-                <img
-                  v-if="isImage(file)"
-                  :src="getPreviewUrl(file)"
-                  :alt="file.name"
-                  style="
-                    width: 140px;
-                    height: 140px;
-                    object-fit: cover;
-                    border-radius: 8px;
-                    border: 1px solid #ccc;
-                  "
-                />
+                <!-- Image card -->
+                <div
+                  v-for="file in scope.files"
+                  :key="file.__key"
+                  class="column items-center q-pa-sm"
+                  style="width: 150px"
+                >
+                  <!-- Image thumbnail -->
+                  <img
+                    v-if="isImage(file)"
+                    :src="getPreviewUrl(file)"
+                    :alt="file.name"
+                    style="
+                      width: 140px;
+                      height: 140px;
+                      object-fit: cover;
+                      border-radius: 8px;
+                      border: 1px solid #ccc;
+                    "
+                  />
 
-                <q-icon
-                  v-else
-                  name="image"
-                  color="grey"
-                  size="100px"
-                  style="border: 1px solid #ccc; width: 140px; height: 140px; border-radius: 8px"
-                />
+                  <q-icon
+                    v-else
+                    name="image"
+                    color="grey"
+                    size="100px"
+                    style="border: 1px solid #ccc; width: 140px; height: 140px; border-radius: 8px"
+                  />
 
-                <!-- Delete button below -->
+                  <!-- Delete button below -->
+                  <q-btn
+                    size="sm"
+                    color="negative"
+                    label="Remove"
+                    outline
+                    rounded
+                    class="q-mt-sm"
+                    @click="removeFile(file, scope)"
+                  />
+                </div>
+              </div>
+
+              <!-- Empty state -->
+              <div class="q-pa-md column items-center justify-center full-width full-height">
+                <div class="text-subtitle1 q-mb-sm text-black text-center">
+                  Drag & drop face images here
+                </div>
+                <div class="text-subtitle1 q-mb-md text-black">or</div>
                 <q-btn
-                  size="sm"
-                  color="negative"
-                  label="Remove"
-                  outline
-                  rounded
-                  class="q-mt-sm"
-                  @click="removeFile(file, scope)"
-                />
+                  v-if="scope.canAddFiles"
+                  label="Choose Files"
+                  type="a"
+                  no-caps
+                  @click="scope.pickFiles"
+                  class="btn-custom"
+                >
+                  <q-uploader-add-trigger />
+                </q-btn>
               </div>
-            </div>
-
-            <!-- Empty state -->
-            <div class="q-pa-md column items-center justify-center full-width full-height">
-              <div class="text-subtitle1 q-mb-sm text-black text-center">
-                Drag & drop face images here
-              </div>
-              <div class="text-subtitle1 q-mb-md text-black">or</div>
-              <q-btn
-                v-if="scope.canAddFiles"
-                label="Choose Files"
-                type="a"
-                no-caps
-                @click="scope.pickFiles"
-                class="btn-custom"
-              >
-                <q-uploader-add-trigger />
-              </q-btn>
-            </div>
-          </template>
-        </q-uploader>
+            </template>
+          </q-uploader>
+          <DeviceScanLoader
+            v-if="deviceStage"
+            :stage="deviceStage"
+            :message="deviceStatus"
+            :progress="deviceProgress"
+            :expected="expectedLights"
+            :photos="newPhotos"
+          />
+        </div>
       </div>
     </div>
   </div>
@@ -128,12 +138,6 @@
       <h6 class="heading">{{ processingMessage }}</h6>
       <div class="scanner"></div>
     </div>
-  </div>
-
-  <!-- Photos of the scanner capture being saved -->
-  <div v-if="deviceStatus" class="q-mx-auto q-mt-md text-center" style="max-width: 420px">
-    <div class="text-body2 text-grey-8 q-mb-sm">{{ deviceStatus }}</div>
-    <q-linear-progress :value="deviceProgress" :indeterminate="!deviceProgress" rounded size="8px" />
   </div>
 
   <q-banner
@@ -164,32 +168,47 @@
     </template>
   </q-banner>
 
-  <!-- Last scan on the scanner: it may be another client's, so staff confirm it first -->
-  <q-dialog :model-value="pulledPhotos.length > 0" persistent>
-    <q-card style="width: 720px; max-width: 95vw">
-      <q-card-section>
+  <!-- Nothing is saved before staff have seen the photos and confirmed them -->
+  <q-dialog :model-value="!!confirmSource" persistent>
+    <q-card class="confirm-card">
+      <q-card-section class="q-pb-sm">
         <div class="text-h6">Are these photos of {{ assessmentData?.name || 'this client' }}?</div>
-        <div class="text-body2 text-grey-7">
-          This is the last scan on the scanner. Save it only if it belongs to this client.
+        <div class="text-body2 text-grey-8">
+          <template v-if="confirmSource === 'pull'">
+            This is the last scan on the scanner. Save it only if it belongs to this client.
+          </template>
+          <template v-else>
+            Check that the whole face is visible, the eyes are closed and no photo is blurred.
+          </template>
           <template v-if="storedImages().length">
             The photos that are here now will be hidden, and deleted when you process the scan.
           </template>
         </div>
       </q-card-section>
-      <q-card-section class="row q-col-gutter-sm">
-        <div v-for="photo in pulledPhotos" :key="photo.file.name" class="col-4 col-sm">
-          <img :src="photo.url" :alt="photo.file.name" style="width: 100%; border-radius: 8px" />
-          <div class="text-caption text-center ellipsis">{{ photo.file.name }}</div>
-        </div>
+      <q-card-section class="confirm-photos">
+        <figure v-for="photo in newPhotos" :key="photo.name">
+          <img :src="photo.url" :alt="photo.label" />
+          <figcaption>{{ photo.label }}</figcaption>
+        </figure>
       </q-card-section>
-      <q-card-actions align="right">
-        <q-btn flat no-caps color="grey-8" label="No, cancel" @click="closePulledPhotos" />
+      <q-card-actions align="right" class="confirm-actions q-px-md q-pb-md q-gutter-sm">
+        <q-btn flat no-caps color="grey-8" label="Cancel" @click="rejectPhotos" />
+        <q-btn
+          v-if="confirmSource === 'connect'"
+          outline
+          no-caps
+          color="deep-purple-5"
+          icon="refresh"
+          label="Take again"
+          @click="takeAgain"
+        />
         <q-btn
           unelevated
           no-caps
-          color="primary"
-          label="Yes, save to this client"
-          @click="savePulledPhotos"
+          color="deep-purple-5"
+          icon="check"
+          label="Yes, save these photos"
+          @click="acceptPhotos"
         />
       </q-card-actions>
     </q-card>
@@ -236,10 +255,12 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 // import { useCommonStore } from 'src/stores/commonStore'
 import { api } from 'src/boot/axios'
 import config from 'src/config.js'
+import DeviceScanLoader from 'src/components/assessment/DeviceScanLoader.vue'
 import { Notify, LocalStorage } from 'quasar'
 import {
   deviceErrorMessage,
   fetchScanFiles,
+  fileStem,
   forEachPhoto,
   scanTargetChanged,
 } from 'src/utils/deviceScan.js'
@@ -392,10 +413,13 @@ watch(
 
 // --- Scanner capture -------------------------------------------------------
 
+const deviceStage = ref('') // capture, fetch, save or remove while the loader is shown
 const deviceStatus = ref('')
 const deviceProgress = ref(0)
 const unfinishedScan = ref(null) // files of the new scan that could not be stored
-const pulledPhotos = ref([])
+// Photos of the new scan: shown while they arrive, for confirmation and while saving.
+const newPhotos = ref([])
+const confirmSource = ref('') // connect or pull while staff are asked to confirm
 let closed = false
 
 // Leaving halfway would leave photos of the old and the new scan together.
@@ -415,11 +439,40 @@ onMounted(() => window.addEventListener('beforeunload', warnOnClose))
 onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', warnOnClose)
   closed = true
-  closePulledPhotos()
+  clearNewPhotos()
 })
 
 const storedImages = () =>
   (props.isPostAssessment ? postImages.value : assessmentData.value.images) || []
+
+const lightLabel = (light) => config.IMAGE_MODE_LABELS[light] || light.replaceAll('_', ' ')
+
+/** Lights of the clinic's scanner: one scan has exactly one photo of each. */
+const scannerLights = () => {
+  const client = JSON.parse(LocalStorage.getItem('user') || 'null')
+  const machine = String(
+    assessmentData.value.face_scan_machine || client?.face_scan_machine || '6',
+  ).charAt(0)
+  return config.IMAGES_ORDER[machine] || config.IMAGES_ORDER['6']
+}
+const expectedLights = ref([])
+
+function addNewPhoto(file) {
+  const name = fileStem(file.name)
+  newPhotos.value.push({
+    name,
+    label: lightLabel(name),
+    file,
+    url: URL.createObjectURL(file),
+    saved: false,
+  })
+}
+
+function clearNewPhotos() {
+  confirmSource.value = ''
+  newPhotos.value.forEach((photo) => URL.revokeObjectURL(photo.url))
+  newPhotos.value = []
+}
 
 const notifyDevice = (type, message) => Notify.create({ type, message, timeout: 6000 })
 
@@ -476,14 +529,27 @@ async function requestScan(path) {
     notifyDevice('positive', data.message)
     return null
   }
+  expectedLights.value = data.results.images.map(fileStem).map((name) => ({
+    name,
+    label: lightLabel(name),
+  }))
   return data.results
 }
 
-const fetchPhotos = (scan) =>
-  fetchScanFiles(api, scan, (number, total) => {
-    deviceStatus.value = `Getting photo ${number} of ${total} from the scanner…`
-    deviceProgress.value = number / total / 2
+/** Gets the photos and asks staff to confirm them. */
+async function showForConfirmation(scan, source) {
+  deviceStage.value = 'fetch'
+  await fetchScanFiles(api, scan, {
+    onProgress: (number, total) => {
+      deviceStatus.value = `Getting photo ${number} of ${total}…`
+      deviceProgress.value = number / total
+    },
+    onPhoto: (file) => {
+      if (!closed) addNewPhoto(file)
+    },
   })
+  if (!closed) confirmSource.value = source
+}
 
 async function withDevice(action) {
   if (!props.saveImage || !assessmentData.value?.id) {
@@ -501,8 +567,10 @@ async function withDevice(action) {
     await action()
   } catch (error) {
     console.error(error)
+    clearNewPhotos()
     notifyDevice('negative', await deviceErrorMessage(error))
   } finally {
+    deviceStage.value = ''
     deviceStatus.value = ''
     loading.value = false
   }
@@ -531,27 +599,34 @@ async function saveScan(files, older) {
   stillHere()
   unfinishedScan.value = null
   hiddenIds.value = older
+  confirmSource.value = ''
+  deviceStage.value = 'save'
+  if (!newPhotos.value.length) files.forEach(addNewPhoto)
+  expectedLights.value = newPhotos.value.map(({ name, label }) => ({ name, label }))
 
   const failed = await whileSaving(() =>
     forEachPhoto(
       files,
-      (file) => {
+      async (file) => {
         stillHere()
-        return props.saveImage(file)
+        await props.saveImage(file)
+        const photo = newPhotos.value.find((item) => item.name === fileStem(file.name))
+        if (photo) photo.saved = true
       },
       (number, total) => {
         deviceStatus.value = `Saving photo ${number} of ${total}…`
-        deviceProgress.value = 0.5 + number / total / 2
+        deviceProgress.value = number / total
       },
     ),
   )
+  clearNewPhotos()
   if (failed.length) {
     unfinishedScan.value = failed
     return
   }
   // Remembered only now: an incomplete scan must not take the place of a complete one.
   keepHidden(older)
-  notifyDevice('positive', 'All photos are saved. Please check them.')
+  notifyDevice('positive', 'All photos are saved.')
 }
 
 const storedIds = () => storedImages().map((image) => image.id)
@@ -560,6 +635,7 @@ const storedIds = () => storedImages().map((image) => image.id)
 async function deleteHiddenPhotos() {
   const stillHere = guardTarget()
   loading.value = true
+  deviceStage.value = 'remove'
   try {
     const failed = await whileSaving(() =>
       forEachPhoto(
@@ -584,6 +660,7 @@ async function deleteHiddenPhotos() {
     keepHidden([])
     return true
   } finally {
+    deviceStage.value = ''
     deviceStatus.value = ''
     loading.value = false
   }
@@ -591,34 +668,42 @@ async function deleteHiddenPhotos() {
 
 async function connectDevice() {
   await withDevice(async () => {
-    deviceStatus.value = 'Taking photos. This takes about a minute…'
+    clearNewPhotos()
+    expectedLights.value = scannerLights().map((name) => ({ name, label: lightLabel(name) }))
+    deviceStage.value = 'capture'
+    deviceStatus.value = 'This takes about a minute…'
     const scan = await requestScan('connect')
-    if (!scan) return
-    const files = await fetchPhotos(scan)
-    await saveScan(files, storedIds())
+    if (scan) await showForConfirmation(scan, 'connect')
   })
 }
 
 async function manualPullImages() {
   await withDevice(async () => {
+    clearNewPhotos()
+    expectedLights.value = scannerLights().map((name) => ({ name, label: lightLabel(name) }))
+    deviceStage.value = 'fetch'
     deviceStatus.value = 'Looking for the last scan…'
     const scan = await requestScan('pull-last-images')
-    if (!scan) return
-    const files = await fetchPhotos(scan)
-    if (closed) return
-    pulledPhotos.value = files.map((file) => ({ file, url: URL.createObjectURL(file) }))
+    if (scan) await showForConfirmation(scan, 'pull')
   })
 }
 
-function closePulledPhotos() {
-  pulledPhotos.value.forEach((photo) => URL.revokeObjectURL(photo.url))
-  pulledPhotos.value = []
+const acceptPhotos = () =>
+  withDevice(() =>
+    saveScan(
+      newPhotos.value.map((photo) => photo.file),
+      storedIds(),
+    ),
+  )
+
+function rejectPhotos() {
+  clearNewPhotos()
+  notifyDevice('info', 'These photos were not saved.')
 }
 
-async function savePulledPhotos() {
-  const files = pulledPhotos.value.map((photo) => photo.file)
-  closePulledPhotos()
-  await withDevice(() => saveScan(files, storedIds()))
+function takeAgain() {
+  clearNewPhotos()
+  connectDevice()
 }
 
 const retryScan = () => withDevice(() => saveScan(unfinishedScan.value, hiddenIds.value))
@@ -664,11 +749,7 @@ const getPreviewUrl = (file) => (file.__uploaded ? file.url : URL.createObjectUR
 
 async function startProcessing() {
   // One scan only, one photo per light: never send the AI photos of two scans.
-  const client = JSON.parse(LocalStorage.getItem('user') || 'null')
-  const machine = String(
-    assessmentData.value.face_scan_machine || client?.face_scan_machine || '6',
-  ).charAt(0)
-  const lights = (config.IMAGES_ORDER[machine] || config.IMAGES_ORDER['6']).length
+  const lights = scannerLights().length
   const shown = uploader.value?.files.length || 0
   if (shown > lights) {
     notifyDevice(
@@ -750,3 +831,47 @@ async function removeFile(file, scope) {
   }
 }
 </script>
+
+<style scoped>
+.upload-box {
+  position: relative;
+  width: 100%;
+}
+.upload-box.is-loading {
+  min-height: 330px;
+}
+.upload-box.is-loading .custom-uploader {
+  visibility: hidden;
+}
+.confirm-card {
+  width: 880px;
+  max-width: 95vw;
+}
+.confirm-actions {
+  position: sticky;
+  bottom: 0;
+  background: #fff;
+}
+.confirm-photos {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 12px;
+}
+.confirm-photos figure {
+  margin: 0;
+}
+.confirm-photos img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  object-fit: cover;
+  border-radius: 10px;
+  background: #111827;
+}
+.confirm-photos figcaption {
+  margin-top: 6px;
+  font-size: 12px;
+  text-align: center;
+  color: #5b5f77;
+}
+</style>

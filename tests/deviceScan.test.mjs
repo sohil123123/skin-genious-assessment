@@ -13,7 +13,13 @@ const files = () => NAMES.map((name) => new File(['x'], name))
 test('fetches every photo under its light name', async () => {
   const urls = []
   const api = { get: async (url, options) => (urls.push([url, options.responseType]), { data: new Blob(['jpeg']) }) }
-  const result = await fetchScanFiles(api, { scan_token: 'tok', images: NAMES })
+  const arrived = []
+  const result = await fetchScanFiles(
+    api,
+    { scan_token: 'tok', images: NAMES },
+    { onPhoto: (file) => arrived.push(file.name) },
+  )
+  assert.deepEqual(arrived, NAMES)
   assert.deepEqual(result.map((file) => file.name), NAMES)
   assert.deepEqual(urls[3], ['/device/scan-image/tok/woods_uv', 'blob'])
 })
