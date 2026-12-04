@@ -231,6 +231,7 @@ import { storeToRefs } from 'pinia'
 import { useRoute, useRouter } from 'vue-router'
 import { useProcessingLock } from 'src/composables/useProcessingLock'
 import { api } from 'src/boot/axios'
+import { startScannerRun } from 'src/utils/scannerResult'
 import _ from 'lodash'
 import { getFacialPrompts } from 'src/utils/facial'
 import {
@@ -476,7 +477,7 @@ async function submit(field) {
       data[f] = _.cloneDeep(assessmentData.value[f])
     })
     console.log(data)
-    await store.updateAssessment(data)
+    return await store.updateAssessment(data)
   } else {
     if (userId && !assessmentData.value.id) {
       await store.createNewAssessment()
@@ -552,10 +553,12 @@ function scanImageRequestContent(orderedImages) {
 }
 
 let closeFailure = () => {}
+let scannerRun = null // the analysis the client sees on the scanner, only for the first diagnosis
 
 /** Back to the photos, so that staff can try again. */
 function processingFailed(message) {
   startProcessingStep.value = false
+  scannerRun?.fail()
   closeFailure = Notify.create({
     type: 'negative',
     message: message || 'The scan could not be analysed.',
@@ -568,6 +571,7 @@ function processingFailed(message) {
 
 const handleProcess = async (files) => {
   closeFailure()
+  scannerRun = null
   processingMessage.value = 'Preparing the photos'
   try {
     if (isPostAssessment.value) {
@@ -597,6 +601,9 @@ async function handleDiagnosis(files) {
     submit(['diagnosis', 'parameters_with_abnormal_scores'])
     goNext()
   } else {
+    scannerRun = startScannerRun(api, assessmentData.value.id, (message) =>
+      Notify.create({ ...message, position: 'top', timeout: 6000 }),
+    )
     const apiResponse = formatFacialClientScores(
       await callApiForDiagnosis(assessmentData.value, files),
     )
@@ -608,7 +615,7 @@ async function handleDiagnosis(files) {
       // diagnosis.value = apiResponse // e.g., { issues: [...], summary: '...' }
       assessmentData.value.diagnosis = apiResponse
       assessmentData.value.parameters_with_abnormal_scores = apiResponse.treatable_concerns_summary
-      submit(['diagnosis', 'parameters_with_abnormal_scores'])
+      scannerRun.result(submit(['diagnosis', 'parameters_with_abnormal_scores']))
       goNext()
     }
   }
@@ -818,6 +825,7 @@ async function callApiForDiagnosis(data, images) {
     },
   ]
   processingMessage.value = 'Reading the skin in all photos'
+  scannerRun?.step(2)
   console.log('Conv ID:', convId)
   console.log('Diagnosis Input:', input)
   const featurePacket = await runResponse(convId, input, undefined, FACIAL_JSON_OPTIONS)
@@ -853,6 +861,7 @@ async function callApiForDiagnosis(data, images) {
   ]
 
   processingMessage.value = 'Preparing the skin report'
+  scannerRun?.step(3)
   console.log('Diagnosis Input:', input2)
   const result2 = await runResponse(convId, input2, undefined, FACIAL_JSON_OPTIONS)
   console.log('✅ Diagnosis:', result2)

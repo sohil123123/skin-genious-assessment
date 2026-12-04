@@ -24,6 +24,7 @@ export async function fetchScanFiles(
       responseType: 'blob',
     })
     const file = new File([data], name, { type: 'image/jpeg' })
+    file.scanToken = scan_token // tells the CRM which scan the photo is from, when it is stored
     files.push(file)
     onPhoto(file)
   }

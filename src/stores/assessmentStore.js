@@ -242,6 +242,9 @@ export const useAssessmentStore = defineStore('assessment', {
         formData.append('image', raw)
       }
       formData.append('assessment_type', assessment_type)
+      if (assessment_type === 'pre' && raw.scanToken) {
+        formData.append('scan_token', raw.scanToken)
+      }
 
       const url = session_id 
         ? `treatment-sessions/${session_id}/images` 

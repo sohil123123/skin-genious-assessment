@@ -14,7 +14,7 @@
   </q-card>
 
   <div v-if="diagnosis">
-    <div class="flex justify-between q-mt-lg">
+    <div class="flex justify-between q-gutter-y-sm q-mt-lg">
       <q-btn label="Previous" rounded no-caps class="btn-custom" @click="emitPrevious" />
       <q-btn
         label="Download PDF"
@@ -23,6 +23,17 @@
         color="positive"
         @click="downloadPdf"
       />
+      <q-btn
+        v-if="scannerName"
+        label="Show on scanner"
+        icon="tablet_android"
+        no-caps
+        color="teal-8"
+        :loading="sendingToScanner"
+        @click="showOnScanner"
+      >
+        <q-tooltip>Shows this client’s result and PDF on {{ scannerName }}</q-tooltip>
+      </q-btn>
       <q-btn label="Next" rounded no-caps class="btn-custom" @click="emitMajorConcerns" />
     </div>
     <div v-for="(param, key) in diagnosis?.diagnosis_report" :key="key" class="q-mt-md">
@@ -111,6 +122,7 @@ import { useAssessmentStore } from 'src/stores/assessmentStore'
 import { onMounted, ref, watch } from 'vue'
 import config from 'src/config.js'
 import { useElevenLabsAudio } from 'src/composables/useElevenLabsAudio'
+import { scannerError, scannerMessage } from 'src/utils/scannerResult'
 
 const store = useAssessmentStore()
 const { assessmentData } = storeToRefs(store)
@@ -124,6 +136,49 @@ const { audioStatus, handleAudioAction } = useElevenLabsAudio()
 const fabOpened = ref(false)
 
 const emit = defineEmits(['show-major-concerns', 'previous'])
+
+// Only for a clinic whose active scanner has our own capture app.
+const scannerName = ref('')
+const sendingToScanner = ref(false)
+watch(
+  () => assessmentData.value?.id,
+  async (id) => {
+    scannerName.value = ''
+    if (!id) return
+    try {
+      const { data } = await api.get(`/device/scanner/${id}`)
+      if (id === assessmentData.value?.id && data.results?.can_show) {
+        scannerName.value = data.results.scanner
+      }
+    } catch (error) {
+      console.warn('[scanner]', error)
+    }
+  },
+  { immediate: true },
+)
+
+async function showOnScanner() {
+  sendingToScanner.value = true
+  try {
+    const { data } = await api.post(`/device/result/${assessmentData.value.id}`, { show: true })
+    Notify.create(
+      data.results?.sent
+        ? { ...scannerMessage(data.results), position: 'top', timeout: 6000 }
+        : { type: 'warning', message: data.message, position: 'top' },
+    )
+  } catch (error) {
+    console.error(error)
+    Notify.create({
+      type: 'negative',
+      message: 'The result could not be shown on the scanner.',
+      caption: scannerError(error),
+      position: 'top',
+      timeout: 8000,
+    })
+  } finally {
+    sendingToScanner.value = false
+  }
+}
 
 const emitMajorConcerns = () => {
   emit('show-major-concerns')
