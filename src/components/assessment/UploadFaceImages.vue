@@ -565,7 +565,13 @@ function correctByHand() {
 /** Runs one scanner request, and returns what is needed to fetch its photos. */
 async function requestScan(path) {
   const user = JSON.parse(LocalStorage.getItem('user') || 'null')
-  const { data } = await api.get(`/device/${path}/${user?.clinic_id}`)
+  // The clinic's Mac keeps the photos in a folder named after the client and the stage.
+  const { data } = await api.get(`/device/${path}/${user?.clinic_id}`, {
+    params: {
+      assessment_id: assessmentData.value?.id,
+      stage: props.isPostAssessment ? 'after' : 'before',
+    },
+  })
   if (!data.results?.scan_token) {
     // The clinic's Mac or this login cannot send photos: they are only in the Mac's folder.
     notifyDevice('positive', data.message)

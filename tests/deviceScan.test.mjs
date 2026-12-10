@@ -86,3 +86,42 @@ test('shows the message of the scanner', async () => {
   assert.match(await deviceErrorMessage({ response: { status: 504, data: '<html>' } }), /Manually Pull Images/)
   assert.equal(await deviceErrorMessage(new Error('Network Error')), 'Network Error')
 })
+
+const NAMES2 = ['white.jpg', 'woods_uv.jpg', 'red.jpg']
+const viaCrm = (calls) => ({ get: async (url) => (calls.push(url), { data: new Blob(['crm']) }) })
+const reply = (status, type, body) => ({ ok: status === 200, status, headers: { get: () => type }, blob: async () => new Blob([body]) })
+const links = { white: 'https://mac/white', woods_uv: 'https://mac/woods_uv', red: 'https://mac/red' }
+
+test('gets the photos straight from the Mac when it has links', async () => {
+  const crm = []
+  const asked = []
+  const files = await fetchScanFiles(viaCrm(crm), { scan_token: 'tok', images: NAMES2, photo_urls: links }, {
+    fetchPhoto: async (url) => (asked.push(url), reply(200, 'image/jpeg', 'mac')),
+  })
+  assert.deepEqual(asked, ['https://mac/white', 'https://mac/woods_uv', 'https://mac/red'])
+  assert.deepEqual(crm, [])
+  assert.equal(await files[1].text(), 'mac')
+  assert.equal(files[1].scanToken, 'tok')
+})
+
+test('asks the CRM for the rest as soon as one photo does not come from the Mac', async () => {
+  const crm = []
+  let calls = 0
+  const files = await fetchScanFiles(viaCrm(crm), { scan_token: 'tok', images: NAMES2, photo_urls: links }, {
+    fetchPhoto: async () => (++calls === 2 ? reply(401, 'application/json', '{}') : reply(200, 'image/jpeg', 'mac')),
+  })
+  assert.equal(calls, 2)
+  assert.deepEqual(crm, ['/device/scan-image/tok/woods_uv', '/device/scan-image/tok/red'])
+  assert.deepEqual(await Promise.all(files.map((file) => file.text())), ['mac', 'crm', 'crm'])
+})
+
+test('a Mac that cannot be reached, or an older CRM, still gives all photos', async () => {
+  const crm = []
+  await fetchScanFiles(viaCrm(crm), { scan_token: 'tok', images: NAMES2, photo_urls: links }, {
+    fetchPhoto: async () => { throw new TypeError('Failed to fetch') },
+  })
+  assert.equal(crm.length, 3)
+  const older = []
+  await fetchScanFiles(viaCrm(older), { scan_token: 'tok', images: NAMES2 }, { fetchPhoto: () => assert.fail('no links') })
+  assert.equal(older.length, 3)
+})

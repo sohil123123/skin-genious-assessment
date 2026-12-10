@@ -10,19 +10,50 @@ export const fileStem = (name) =>
     .replace(/\.[^.]+$/, '')
     .toLowerCase()
 
-/** The photos as files, named as on the Mac (white.jpg, woods_uv.jpg, ...). */
+/** How long one photo may take from the clinic's Mac before the CRM is asked instead. */
+export const DIRECT_PHOTO_MS = 30000
+
+/** One photo straight from the clinic's Mac, through a signed link from the CRM. */
+async function fetchDirect(url, fetchPhoto) {
+  const response = await fetchPhoto(url, {
+    cache: 'no-store',
+    signal: AbortSignal.timeout(DIRECT_PHOTO_MS),
+  })
+  if (!response.ok || !response.headers.get('content-type')?.startsWith('image/')) {
+    throw new Error(`The Mac answered ${response.status}`)
+  }
+  return response.blob()
+}
+
+/**
+ * The photos as files, named as on the Mac (white.jpg, woods_uv.jpg, ...). They come
+ * straight from the clinic's Mac when the CRM gave links for that; through the CRM
+ * otherwise, or as soon as one of them does not come that way.
+ */
 export async function fetchScanFiles(
   api,
-  { scan_token, images },
-  { onProgress = () => {}, onPhoto = () => {} } = {},
+  { scan_token, images, photo_urls },
+  { onProgress = () => {}, onPhoto = () => {}, fetchPhoto = (...args) => fetch(...args) } = {},
 ) {
   const files = []
+  let direct = Boolean(photo_urls)
   for (const name of images) {
     onProgress(files.length + 1, images.length)
-    // Without ".jpg": the web server would look for a file instead of asking the CRM.
-    const { data } = await api.get(`/device/scan-image/${scan_token}/${fileStem(name)}`, {
-      responseType: 'blob',
-    })
+    let data = null
+    if (direct && photo_urls[fileStem(name)]) {
+      try {
+        data = await fetchDirect(photo_urls[fileStem(name)], fetchPhoto)
+      } catch (error) {
+        console.warn('[scanner] photo not straight from the Mac:', error)
+        direct = false
+      }
+    }
+    if (!data) {
+      // Without ".jpg": the web server would look for a file instead of asking the CRM.
+      ;({ data } = await api.get(`/device/scan-image/${scan_token}/${fileStem(name)}`, {
+        responseType: 'blob',
+      }))
+    }
     const file = new File([data], name, { type: 'image/jpeg' })
     file.scanToken = scan_token // tells the CRM which scan the photo is from, when it is stored
     files.push(file)
