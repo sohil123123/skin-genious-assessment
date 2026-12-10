@@ -10,8 +10,13 @@ export const fileStem = (name) =>
     .replace(/\.[^.]+$/, '')
     .toLowerCase()
 
-/** How long one photo may take from the clinic's Mac before the CRM is asked instead. */
-export const DIRECT_PHOTO_MS = 30000
+/**
+ * How long one try for a photo from the clinic's Mac may take, and how many tries
+ * there are before the CRM is asked. The clinic's internet sometimes stalls one
+ * transfer while the next one goes through at once.
+ */
+export const DIRECT_PHOTO_MS = 15000
+export const DIRECT_PHOTO_TRIES = 3
 
 /** One photo straight from the clinic's Mac, through a signed link from the CRM. */
 async function fetchDirect(url, fetchPhoto) {
@@ -36,16 +41,21 @@ export async function fetchScanFiles(
   { onProgress = () => {}, onPhoto = () => {}, fetchPhoto = (...args) => fetch(...args) } = {},
 ) {
   const files = []
+  // After an answer that is not a photo (an older script, an old link), only the CRM is asked.
   let direct = Boolean(photo_urls)
   for (const name of images) {
     onProgress(files.length + 1, images.length)
     let data = null
-    if (direct && photo_urls[fileStem(name)]) {
+    for (
+      let tries = 0;
+      direct && photo_urls[fileStem(name)] && !data && tries < DIRECT_PHOTO_TRIES;
+      tries++
+    ) {
       try {
         data = await fetchDirect(photo_urls[fileStem(name)], fetchPhoto)
       } catch (error) {
-        console.warn('[scanner] photo not straight from the Mac:', error)
-        direct = false
+        console.warn(`[scanner] ${name} not straight from the Mac (try ${tries + 1}):`, error)
+        if (error.name !== 'TimeoutError' && error.name !== 'TypeError') direct = false
       }
     }
     if (!data) {
