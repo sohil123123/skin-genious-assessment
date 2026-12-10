@@ -148,3 +148,46 @@ test('a Mac that cannot be reached, or an older CRM, still gives all photos', as
   await fetchScanFiles(viaCrm(older), { scan_token: 'tok', images: NAMES2 }, { fetchPhoto: () => assert.fail('no links') })
   assert.equal(older.length, 3)
 })
+
+test('on the scanner Mac, photos come from the scanner program on it first', async () => {
+  const crm = []
+  const asked = []
+  const files = await fetchScanFiles(viaCrm(crm), { scan_token: 'tok', images: NAMES2, photo_urls: {
+    white: 'https://mac.example/scan-image?scan_id=d%2Fa&name=white.jpg&sig=1',
+    woods_uv: 'https://mac.example/scan-image?scan_id=d%2Fa&name=woods_uv.jpg&sig=2',
+    red: 'https://mac.example/scan-image?scan_id=d%2Fa&name=red.jpg&sig=3',
+  } }, {
+    local: true,
+    fetchPhoto: async (url) => (asked.push(url), reply(200, 'image/jpeg', 'local')),
+  })
+  assert.deepEqual(asked, [
+    'http://127.0.0.1:5000/scan-image?scan_id=d%2Fa&name=white.jpg&sig=1',
+    'http://127.0.0.1:5000/scan-image?scan_id=d%2Fa&name=woods_uv.jpg&sig=2',
+    'http://127.0.0.1:5000/scan-image?scan_id=d%2Fa&name=red.jpg&sig=3',
+  ])
+  assert.deepEqual(crm, [])
+  assert.equal(await files[2].text(), 'local')
+})
+
+test('when the scanner program on this computer does not answer, the internet is used, and it is not asked again', async () => {
+  const crm = []
+  const asked = []
+  await fetchScanFiles(viaCrm(crm), { scan_token: 'tok', images: NAMES2, photo_urls: links }, {
+    local: true,
+    fetchPhoto: async (url) => {
+      asked.push(url)
+      if (url.startsWith('http://127.0.0.1')) throw new TypeError('Failed to fetch')
+      return reply(200, 'image/jpeg', 'mac')
+    },
+  })
+  assert.deepEqual(asked, ['http://127.0.0.1:5000/white', 'https://mac/white', 'https://mac/woods_uv', 'https://mac/red'])
+  assert.deepEqual(crm, [])
+})
+
+test('other computers never ask for this computer’s own programs', async () => {
+  const asked = []
+  await fetchScanFiles(viaCrm([]), { scan_token: 'tok', images: NAMES2, photo_urls: links }, {
+    fetchPhoto: async (url) => (asked.push(url), reply(200, 'image/jpeg', 'mac')),
+  })
+  assert.ok(asked.every((url) => !url.includes('127.0.0.1')))
+})

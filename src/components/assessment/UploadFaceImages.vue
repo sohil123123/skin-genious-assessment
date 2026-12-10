@@ -247,6 +247,20 @@
       @click="startProcessing"
     />
   </div>
+
+  <!-- Only on a Mac, and only to be switched on on the clinic's scanner Mac -->
+  <div v-if="!startProcessingStep && offerScannerMac" class="flex justify-center q-mt-sm">
+    <q-toggle
+      :model-value="scannerMac"
+      :disable="checkingScannerMac"
+      dense
+      size="sm"
+      color="deep-purple-5"
+      class="text-caption text-grey-8"
+      label="This computer is the clinic’s scanner Mac (photos come faster)"
+      @update:model-value="switchScannerMac"
+    />
+  </div>
 </template>
 
 <script setup>
@@ -257,6 +271,7 @@ import { api } from 'src/boot/axios'
 import config from 'src/config.js'
 import AiProcessing from 'src/components/assessment/AiProcessing.vue'
 import DeviceScanLoader from 'src/components/assessment/DeviceScanLoader.vue'
+import { isMac, isScannerMac, scannerProgramAnswers, setScannerMac } from 'src/utils/scannerMac'
 import { Notify, LocalStorage } from 'quasar'
 import {
   deviceErrorMessage,
@@ -584,10 +599,39 @@ async function requestScan(path) {
   return data.results
 }
 
+// On the clinic's scanner Mac the photos come from the scanner program on it.
+const offerScannerMac = isMac()
+const scannerMac = ref(isScannerMac())
+const checkingScannerMac = ref(false)
+
+async function switchScannerMac(on) {
+  if (!on) {
+    setScannerMac(false)
+    scannerMac.value = false
+    return
+  }
+  checkingScannerMac.value = true
+  try {
+    if (await scannerProgramAnswers()) {
+      setScannerMac(true)
+      scannerMac.value = true
+      notifyDevice('positive', 'Photos will now come straight from this Mac.')
+    } else {
+      notifyDevice(
+        'warning',
+        'The scanner program on this computer does not answer. If Chrome asked, allow this site to reach apps on this device, then try again.',
+      )
+    }
+  } finally {
+    checkingScannerMac.value = false
+  }
+}
+
 /** Gets the photos and asks staff to confirm them. */
 async function showForConfirmation(scan, source) {
   deviceStage.value = 'fetch'
   await fetchScanFiles(api, scan, {
+    local: scannerMac.value,
     onProgress: (number, total) => {
       deviceStatus.value = `Getting photo ${number} of ${total}…`
       deviceProgress.value = number / total

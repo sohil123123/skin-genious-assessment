@@ -18,11 +18,24 @@ export const fileStem = (name) =>
 export const DIRECT_PHOTO_MS = 15000
 export const DIRECT_PHOTO_TRIES = 3
 
+/**
+ * The scanner program on this computer, when this computer is the clinic's Mac.
+ * There a photo does not have to go out to the internet and back.
+ */
+export const LOCAL_AGENT = 'http://127.0.0.1:5000'
+export const LOCAL_PHOTO_MS = 5000
+
+/** The same signed link, but to the scanner program on this computer. */
+export function localPhotoUrl(url) {
+  const link = new URL(url)
+  return LOCAL_AGENT + link.pathname + link.search
+}
+
 /** One photo straight from the clinic's Mac, through a signed link from the CRM. */
-async function fetchDirect(url, fetchPhoto) {
+async function fetchDirect(url, fetchPhoto, ms = DIRECT_PHOTO_MS) {
   const response = await fetchPhoto(url, {
     cache: 'no-store',
-    signal: AbortSignal.timeout(DIRECT_PHOTO_MS),
+    signal: AbortSignal.timeout(ms),
   })
   if (!response.ok || !response.headers.get('content-type')?.startsWith('image/')) {
     throw new Error(`The Mac answered ${response.status}`)
@@ -31,21 +44,42 @@ async function fetchDirect(url, fetchPhoto) {
 }
 
 /**
- * The photos as files, named as on the Mac (white.jpg, woods_uv.jpg, ...). They come
- * straight from the clinic's Mac when the CRM gave links for that; through the CRM
- * otherwise, or as soon as one of them does not come that way.
+ * The photos as files, named as on the Mac (white.jpg, woods_uv.jpg, ...). Each one
+ * comes from the first way that works:
+ * 1. with `local`, from the scanner program on this computer (the clinic's Mac);
+ * 2. straight from the clinic's Mac over the internet, when the CRM gave links;
+ * 3. through the CRM.
  */
 export async function fetchScanFiles(
   api,
   { scan_token, images, photo_urls },
-  { onProgress = () => {}, onPhoto = () => {}, fetchPhoto = (...args) => fetch(...args) } = {},
+  {
+    onProgress = () => {},
+    onPhoto = () => {},
+    fetchPhoto = (...args) => fetch(...args),
+    local = false,
+  } = {},
 ) {
   const files = []
+  // Once this computer's own scanner program does not answer, it is not asked again.
+  let fromThisMac = local && Boolean(photo_urls)
   // After an answer that is not a photo (an older script, an old link), only the CRM is asked.
   let direct = Boolean(photo_urls)
   for (const name of images) {
     onProgress(files.length + 1, images.length)
     let data = null
+    if (fromThisMac && photo_urls[fileStem(name)]) {
+      try {
+        data = await fetchDirect(
+          localPhotoUrl(photo_urls[fileStem(name)]),
+          fetchPhoto,
+          LOCAL_PHOTO_MS,
+        )
+      } catch (error) {
+        console.warn(`[scanner] ${name} not from the scanner program on this computer:`, error)
+        fromThisMac = false
+      }
+    }
     for (
       let tries = 0;
       direct && photo_urls[fileStem(name)] && !data && tries < DIRECT_PHOTO_TRIES;
