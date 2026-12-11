@@ -122,7 +122,8 @@ import { useAssessmentStore } from 'src/stores/assessmentStore'
 import { onMounted, ref, watch } from 'vue'
 import config from 'src/config.js'
 import { useElevenLabsAudio } from 'src/composables/useElevenLabsAudio'
-import { scannerError, scannerMessage } from 'src/utils/scannerResult'
+import { activeScanner, showOnScanner as sendToScanner } from 'src/utils/scannerResult'
+import { isScannerMac } from 'src/utils/scannerMac'
 
 const store = useAssessmentStore()
 const { assessmentData } = storeToRefs(store)
@@ -145,14 +146,8 @@ watch(
   async (id) => {
     scannerName.value = ''
     if (!id) return
-    try {
-      const { data } = await api.get(`/device/scanner/${id}`)
-      if (id === assessmentData.value?.id && data.results?.can_show) {
-        scannerName.value = data.results.scanner
-      }
-    } catch (error) {
-      console.warn('[scanner]', error)
-    }
+    const name = await activeScanner(api, id)
+    if (id === assessmentData.value?.id) scannerName.value = name
   },
   { immediate: true },
 )
@@ -160,20 +155,8 @@ watch(
 async function showOnScanner() {
   sendingToScanner.value = true
   try {
-    const { data } = await api.post(`/device/result/${assessmentData.value.id}`, { show: true })
-    Notify.create(
-      data.results?.sent
-        ? { ...scannerMessage(data.results), position: 'top', timeout: 6000 }
-        : { type: 'warning', message: data.message, position: 'top' },
-    )
-  } catch (error) {
-    console.error(error)
-    Notify.create({
-      type: 'negative',
-      message: 'The result could not be shown on the scanner.',
-      caption: scannerError(error),
-      position: 'top',
-      timeout: 8000,
+    await sendToScanner(api, assessmentData.value.id, (message) => Notify.create(message), {}, {
+      local: isScannerMac(),
     })
   } finally {
     sendingToScanner.value = false

@@ -233,6 +233,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useProcessingLock } from 'src/composables/useProcessingLock'
 import { api } from 'src/boot/axios'
 import { startScannerRun } from 'src/utils/scannerResult'
+import { isScannerMac } from 'src/utils/scannerMac'
 import _ from 'lodash'
 import { getFacialPrompts } from 'src/utils/facial'
 import {
@@ -578,7 +579,7 @@ function scanImageRequestContent(orderedImages) {
 }
 
 let closeFailure = () => {}
-let scannerRun = null // the analysis the client sees on the scanner, only for the first diagnosis
+let scannerRun = null // the analysis the client sees on the scanner
 
 /** Back to the photos, so that staff can try again. */
 function processingFailed(message) {
@@ -626,8 +627,11 @@ async function handleDiagnosis(files) {
     submit(['diagnosis', 'parameters_with_abnormal_scores'])
     goNext()
   } else {
-    scannerRun = startScannerRun(api, assessmentData.value.id, (message) =>
-      Notify.create({ ...message, position: 'top', timeout: 6000 }),
+    scannerRun = startScannerRun(
+      api,
+      assessmentData.value.id,
+      (message) => Notify.create({ ...message, position: 'top', timeout: 6000 }),
+      { local: isScannerMac() },
     )
     const apiResponse = formatFacialClientScores(
       await callApiForDiagnosis(assessmentData.value, files),
@@ -681,6 +685,12 @@ async function handlePostAssessment(files) {
     }
     goNext()
   } else {
+    scannerRun = startScannerRun(
+      api,
+      assessmentData.value.id,
+      (message) => Notify.create({ ...message, position: 'top', timeout: 6000 }),
+      { reassessment: true, sessionId: sessionId.value, local: isScannerMac() },
+    )
     const apiResponse = formatFacialClientScores(
       await callApiForPostDiagnosis(assessmentData.value, files),
     )
@@ -689,7 +699,7 @@ async function handlePostAssessment(files) {
       processingFailed(apiResponse.error.message)
     } else {
       if (sessionId.value) {
-        await store.saveTreatmentSessionPostAssessment(
+        const saved = store.saveTreatmentSessionPostAssessment(
           sessionId.value,
           {
             // A new course checkpoint must not reuse features from an older scan.
@@ -700,9 +710,11 @@ async function handlePostAssessment(files) {
           },
           { throwOnError: true },
         )
+        scannerRun.result(saved.then(() => true))
+        await saved
       } else {
         assessmentData.value.post_diagnosis = apiResponse
-        submit(['post_diagnosis'])
+        scannerRun.result(submit(['post_diagnosis']))
       }
       startProcessingStep.value = false
       goNext()
@@ -1332,9 +1344,11 @@ Reference Scores: ${JSON.stringify(prepareFacialEngineInput(prevContext.scores))
   ]
 
   processingMessage.value = 'Comparing the skin with the last result'
+  scannerRun?.step(2)
   console.log('Conv ID:', convId)
   console.log('Post Assessment Input:', input)
   const result = await runResponse(convId, input, undefined, FACIAL_JSON_OPTIONS)
+  scannerRun?.step(3)
   console.log('✅ Post Assessment Result:', result)
   // Presentation only: the same-session reference can clarify sebum's balance
   // direction. The scoring request and all returned engine values stay intact.
