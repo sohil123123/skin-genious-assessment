@@ -27,10 +27,54 @@ export const scannerError = (error) => {
 }
 
 /**
+ * The name of the clinic's active scanner with our own capture app, or ''.
+ * Only then can staff show a result there.
+ */
+export async function activeScanner(api, assessmentId) {
+  try {
+    const { data } = await api.get(`/device/scanner/${assessmentId}`)
+    return data.results?.can_show ? data.results.scanner : ''
+  } catch (error) {
+    console.warn('[scanner]', error)
+    return ''
+  }
+}
+
+/** Button "Show on scanner". `body` has reassessment and session_id for a reassessment. */
+export async function showOnScanner(api, assessmentId, notify, body = {}) {
+  try {
+    const { data } = await api.post(`/device/result/${assessmentId}`, { ...body, show: true })
+    notify(
+      data.results?.sent
+        ? { ...scannerMessage(data.results), position: 'top', timeout: 6000 }
+        : { type: 'warning', message: data.message, position: 'top' },
+    )
+  } catch (error) {
+    console.error(error)
+    notify({
+      type: 'negative',
+      message: 'The result could not be shown on the scanner.',
+      caption: scannerError(error),
+      position: 'top',
+      timeout: 8000,
+    })
+  }
+}
+
+/**
  * One AI run. Nothing here is awaited by the assessment. The requests go one after
  * the other, because a late "step 1" must not arrive after the result.
+ * `reassessment`: the comparison after a treatment, of the session `sessionId` if given.
  */
-export function startScannerRun(api, assessmentId, notify = () => {}) {
+export function startScannerRun(
+  api,
+  assessmentId,
+  notify = () => {},
+  { reassessment = false, sessionId = null } = {},
+) {
+  const kind = reassessment
+    ? { reassessment: true, ...(sessionId ? { session_id: sessionId } : {}) }
+    : {}
   let queue = Promise.resolve()
   let current = 0
   let wanted = true // false when this assessment has no scan of a scanner with our app
@@ -43,7 +87,7 @@ export function startScannerRun(api, assessmentId, notify = () => {}) {
     return queue
   }
   const analysis = async (data) => {
-    const response = await api.post(`/device/analysis/${assessmentId}`, data)
+    const response = await api.post(`/device/analysis/${assessmentId}`, { ...data, ...kind })
     if (response.data.results?.sent === false) wanted = false
   }
 
@@ -65,7 +109,10 @@ export function startScannerRun(api, assessmentId, notify = () => {}) {
       return add(async () => {
         if (!(await saved)) return
         try {
-          const { data } = await api.post(`/device/result/${assessmentId}`)
+          const { data } = await api.post(
+            `/device/result/${assessmentId}`,
+            reassessment ? kind : undefined,
+          )
           if (data.results?.sent) notify(scannerMessage(data.results))
         } catch (error) {
           notify({

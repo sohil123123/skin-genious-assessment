@@ -553,7 +553,7 @@ function scanImageRequestContent(orderedImages) {
 }
 
 let closeFailure = () => {}
-let scannerRun = null // the analysis the client sees on the scanner, only for the first diagnosis
+let scannerRun = null // the analysis the client sees on the scanner
 
 /** Back to the photos, so that staff can try again. */
 function processingFailed(message) {
@@ -648,6 +648,12 @@ async function handlePostAssessment(files) {
     }
     goNext()
   } else {
+    scannerRun = startScannerRun(
+      api,
+      assessmentData.value.id,
+      (message) => Notify.create({ ...message, position: 'top', timeout: 6000 }),
+      { reassessment: true, sessionId: sessionId.value },
+    )
     const apiResponse = formatFacialClientScores(
       await callApiForPostDiagnosis(assessmentData.value, files),
     )
@@ -656,14 +662,16 @@ async function handlePostAssessment(files) {
       processingFailed(apiResponse.error.message)
     } else {
       if (sessionId.value) {
-        await store.saveTreatmentSessionPostAssessment(sessionId.value, {
+        const saved = store.saveTreatmentSessionPostAssessment(sessionId.value, {
           // A new course checkpoint must not reuse features from an older scan.
           post_feature_packet: isPairedFacialCourse(assessmentData.value) ? null : currentSession.value.post_feature_packet,
           post_diagnosis: apiResponse,
         }, { throwOnError: true })
+        scannerRun.result(saved.then(() => true))
+        await saved
       } else {
         assessmentData.value.post_diagnosis = apiResponse
-        submit(['post_diagnosis'])
+        scannerRun.result(submit(['post_diagnosis']))
       }
       startProcessingStep.value = false
       goNext()
@@ -1169,9 +1177,11 @@ Reference Scores: ${JSON.stringify(prepareFacialEngineInput(prevContext.scores))
   ]
 
   processingMessage.value = 'Comparing the skin with the last result'
+  scannerRun?.step(2)
   console.log('Conv ID:', convId)
   console.log('Post Assessment Input:', input)
   const result = await runResponse(convId, input, undefined, FACIAL_JSON_OPTIONS)
+  scannerRun?.step(3)
   console.log('✅ Post Assessment Result:', result)
   // Presentation only: the same-session reference can clarify sebum's balance
   // direction. The scoring request and all returned engine values stay intact.

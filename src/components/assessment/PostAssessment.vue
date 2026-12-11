@@ -73,6 +73,19 @@
             @click="downloadReport('previous')"
           >
           </q-btn>
+          <q-btn
+            v-if="scannerName"
+            label="Show on scanner"
+            icon="tablet_android"
+            no-caps
+            rounded
+            unelevated
+            color="teal-8"
+            :loading="sendingToScanner"
+            @click="sendToScanner"
+          >
+            <q-tooltip>Shows this client’s progress and PDF on {{ scannerName }}</q-tooltip>
+          </q-btn>
           <!-- <q-btn
             class="gredient"
             text-color="white"
@@ -184,6 +197,7 @@ import { useRoute } from 'vue-router'
 import config from 'src/config.js'
 import { formatFacialClientScores } from 'src/utils/facial/clientScoreDisplay.js'
 import { isSebumReportingRow } from 'src/utils/facial/sebumBalanceReporting.js'
+import { activeScanner, showOnScanner } from 'src/utils/scannerResult'
 
 const store = useAssessmentStore()
 const { assessmentData } = storeToRefs(store)
@@ -203,6 +217,32 @@ const showComparisonDropdown = computed(() => {
 })
 
 const post_diagnosis = ref(null)
+
+// Only for a clinic whose active scanner has our own capture app.
+const scannerName = ref('')
+const sendingToScanner = ref(false)
+watch(
+  () => assessmentData.value?.id,
+  async (id) => {
+    scannerName.value = ''
+    if (!id) return
+    const name = await activeScanner(api, id)
+    if (id === assessmentData.value?.id) scannerName.value = name
+  },
+  { immediate: true },
+)
+
+async function sendToScanner() {
+  sendingToScanner.value = true
+  try {
+    await showOnScanner(api, assessmentData.value.id, (message) => Notify.create(message), {
+      reassessment: true,
+      ...(sessionId.value ? { session_id: sessionId.value } : {}),
+    })
+  } finally {
+    sendingToScanner.value = false
+  }
+}
 const faceImages = ref([])
 const postTreatmentImages = ref([])
 const sebumResultLabel = row => row.result === 'improved' ? 'Improved'

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { fetchScanFiles } from '../src/utils/deviceScan.js'
-import { scannerError, startScannerRun } from '../src/utils/scannerResult.js'
+import { scannerError, showOnScanner, startScannerRun } from '../src/utils/scannerResult.js'
 
 /** An API whose requests are answered by hand, in the order they arrive. */
 function fakeApi() {
@@ -102,4 +102,42 @@ test('photos of a scanner remember their scan', async () => {
   const api = { get: async () => ({ data: new Blob(['jpeg']) }) }
   const [file] = await fetchScanFiles(api, { scan_token: 'tok', images: ['white.jpg'] })
   assert.equal(file.scanToken, 'tok')
+})
+
+test('a reassessment names itself and its session in every request', async () => {
+  const api = fakeApi()
+  const run = startScannerRun(api, 9, () => {}, { reassessment: true, sessionId: 4 })
+  await settle()
+  api.calls[0].resolve(sent)
+  run.step(2)
+  await settle()
+  api.calls[1].resolve(sent)
+  const done = run.result(Promise.resolve(true))
+  await settle()
+  api.calls[2].resolve(sent)
+  await done
+  const kind = { reassessment: true, session_id: 4 }
+  assert.deepEqual(api.sent(), [
+    ['analysis/9', { step: 1, ...kind }],
+    ['analysis/9', { step: 2, ...kind }],
+    ['result/9', kind],
+  ])
+
+  // Of the assessment itself: no session.
+  const own = fakeApi()
+  startScannerRun(own, 9, () => {}, { reassessment: true })
+  await settle()
+  assert.deepEqual(own.sent(), [['analysis/9', { step: 1, reassessment: true }]])
+})
+
+test('Show on scanner sends a reassessment with its session', async () => {
+  const posts = []
+  const api = { post: async (url, data) => (posts.push([url, data]), sent) }
+  const messages = []
+  await showOnScanner(api, 9, (message) => messages.push(message.message), {
+    reassessment: true,
+    session_id: 4,
+  })
+  assert.deepEqual(posts, [['/device/result/9', { reassessment: true, session_id: 4, show: true }]])
+  assert.deepEqual(messages, ['The result is on the scanner.'])
 })
