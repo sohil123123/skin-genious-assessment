@@ -123,14 +123,20 @@ test('a capture on this Mac comes back to the CRM with the program’s receipt',
     receipt: 'r',
   }
   const fetchPage = async (url) => ((asked = url), json(answer))
-  const data = await scanOnThisMac(api, 'connect', 4, { stage: 'after' }, fetchPage)
+  const data = await scanOnThisMac(
+    api,
+    'connect',
+    4,
+    { assessment_id: 9, stage: 'after' },
+    fetchPage,
+  )
   assert.equal(
     asked,
     'http://127.0.0.1:5000/auto-capture-process?device_ip=1.2.3.4%3A5555&folder=A+B+-+after&sig=s',
   )
   assert.deepEqual(api.calls, [
-    ['get', 'connect/4', { stage: 'after', local: 1 }],
-    ['post', 'scan-done/4', answer],
+    ['get', 'connect/4', { assessment_id: 9, stage: 'after', local: 1 }],
+    ['post', 'scan-done/4', { ...answer, assessment_id: 9, stage: 'after' }],
   ])
   assert.deepEqual(data.results, { scan_token: 'tok', images: ['white.jpg'] })
 

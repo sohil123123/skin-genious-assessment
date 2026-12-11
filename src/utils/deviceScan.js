@@ -107,6 +107,23 @@ export async function fetchScanFiles(
 }
 
 /**
+ * When a newer scan of this client was taken than the photos stored for it (photos of
+ * a new scan never saved, or another computer still showing the old ones), the time
+ * of that scan in seconds; otherwise null. Never stands in the way when it cannot ask.
+ */
+export async function newerScanTime(api, assessmentId, { stage, sessionId = null }) {
+  try {
+    const { data } = await api.get(`/device/photos-check/${assessmentId}`, {
+      params: { stage, ...(sessionId ? { session_id: sessionId } : {}) },
+    })
+    return data.results?.newer ? data.results.scanned_at : null
+  } catch (error) {
+    console.warn('[scanner] could not check for a newer scan:', error)
+    return null
+  }
+}
+
+/**
  * Runs the action for each item (a photo to store or to remove), and returns
  * the ones that failed, to try again. One failure does not stop the others.
  */

@@ -273,12 +273,13 @@ import AiProcessing from 'src/components/assessment/AiProcessing.vue'
 import DeviceScanLoader from 'src/components/assessment/DeviceScanLoader.vue'
 import { isMac, isScannerMac, scannerProgramAnswers, setScannerMac } from 'src/utils/scannerMac'
 import { scanOnThisMac } from 'src/utils/localAgent'
-import { Notify, LocalStorage } from 'quasar'
+import { Dialog, Notify, LocalStorage } from 'quasar'
 import {
   deviceErrorMessage,
   fetchScanFiles,
   fileStem,
   forEachPhoto,
+  newerScanTime,
   separateScans,
   scanTargetChanged,
   switchScan,
@@ -870,6 +871,7 @@ async function startProcessing() {
     return
   }
 
+  if (!(await processOlderPhotos())) return
   if (hiddenPhotos.value.length && !(await deleteHiddenPhotos())) return
 
   processedPhotos.value = (uploader.value?.files || []).map((file) => ({
@@ -893,6 +895,34 @@ async function startProcessing() {
     startProcessingStep.value = false
     console.warn('Uploader not ready or has no files')
   }
+}
+
+/**
+ * Asks before processing photos when the scanner has a newer scan of this client:
+ * staff decide, because it may also be a scan they did not want.
+ */
+async function processOlderPhotos() {
+  // New photos that are not stored yet go with Process: they are the newest.
+  if (!assessmentData.value?.id || uploader.value?.files.some((file) => !file.__uploaded)) return true
+  const scannedAt = await newerScanTime(api, assessmentData.value.id, {
+    stage: props.isPostAssessment ? 'after' : 'before',
+    sessionId: props.isPostAssessment ? sessionId.value : null,
+  })
+  if (!scannedAt) return true
+  const time = new Date(scannedAt * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  return new Promise((resolve) => {
+    Dialog.create({
+      title: 'A newer scan is on the scanner',
+      message:
+        `The scanner took a newer scan of this client at ${time}, but these photos are from an older scan. ` +
+        'Get the new photos first with Manually Pull Images, or process these photos anyway.',
+      persistent: true,
+      ok: { label: 'Process these photos', color: 'primary', flat: true },
+      cancel: { label: 'Get the new photos', color: 'primary', unelevated: true },
+    })
+      .onOk(() => resolve(true))
+      .onCancel(() => resolve(false))
+  })
 }
 
 /** Deletes a stored image on the server and from the assessment on screen. */

@@ -6,8 +6,7 @@ import {
   forEachPhoto,
   separateScans,
   scanTargetChanged,
-  switchScan,
-} from '../src/utils/deviceScan.js'
+  switchScan, newerScanTime } from '../src/utils/deviceScan.js'
 
 const NAMES = ['surface_polarized.jpg', 'subsurface_polarized.jpg', 'white.jpg', 'woods_uv.jpg', 'red.jpg']
 const files = () => NAMES.map((name) => new File(['x'], name))
@@ -190,4 +189,23 @@ test('other computers never ask for this computer’s own programs', async () =>
     fetchPhoto: async (url) => (asked.push(url), reply(200, 'image/jpeg', 'mac')),
   })
   assert.ok(asked.every((url) => !url.includes('127.0.0.1')))
+})
+
+test('Process is warned only about a newer scan the CRM knows of', async () => {
+  const asked = []
+  const api = (results) => ({
+    get: async (url, config) => (asked.push([url, config.params]), { data: { results } }),
+  })
+  const newer = api({ newer: true, scanned_at: 1796981280 })
+  assert.equal(await newerScanTime(newer, 9, { stage: 'after', sessionId: 4 }), 1796981280)
+  assert.deepEqual(asked[0], ['/device/photos-check/9', { stage: 'after', session_id: 4 }])
+  assert.equal(await newerScanTime(api({ newer: false }), 9, { stage: 'before' }), null)
+  assert.deepEqual(asked[1][1], { stage: 'before' })
+  // An older CRM, or no network: Process goes on.
+  const broken = {
+    get: async () => {
+      throw new Error('404')
+    },
+  }
+  assert.equal(await newerScanTime(broken, 9, { stage: 'before' }), null)
 })
