@@ -94,6 +94,11 @@ export async function scanOnThisMac(
     }
     throw error
   }
-  const { data: scan } = await api.post(`/device/scan-done/${clinicId}`, answer)
+  // The assessment and stage let the CRM warn when older photos are processed.
+  const { data: scan } = await api.post(`/device/scan-done/${clinicId}`, {
+    ...answer,
+    assessment_id: params.assessment_id,
+    stage: params.stage,
+  })
   return scan
 }
