@@ -102,7 +102,8 @@ export const TIPS = [
   'Results of a treatment grow over the next sessions.',
 ]
 
-export const LOOK_SECONDS = 4
+// The AI takes about 2:10: the 25 looks last about as long (25 x 5.4 s = 2:15).
+export const LOOK_SECONDS = 5.4
 export const TIP_SECONDS = 7
 
 /**

@@ -181,7 +181,7 @@ onBeforeUnmount(() => clearInterval(timer))
   inset: 0;
   background-repeat: no-repeat;
   background-size: 240%;
-  animation: ai-zoom 4s ease-out;
+  animation: ai-zoom 5.4s ease-out;
 }
 .ai__photo.is-whole {
   background-size: cover;
