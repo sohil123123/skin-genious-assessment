@@ -232,6 +232,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useProcessingLock } from 'src/composables/useProcessingLock'
 import { api } from 'src/boot/axios'
 import { startScannerRun } from 'src/utils/scannerResult'
+import { isScannerMac } from 'src/utils/scannerMac'
 import _ from 'lodash'
 import { getFacialPrompts } from 'src/utils/facial'
 import {
@@ -601,8 +602,11 @@ async function handleDiagnosis(files) {
     submit(['diagnosis', 'parameters_with_abnormal_scores'])
     goNext()
   } else {
-    scannerRun = startScannerRun(api, assessmentData.value.id, (message) =>
-      Notify.create({ ...message, position: 'top', timeout: 6000 }),
+    scannerRun = startScannerRun(
+      api,
+      assessmentData.value.id,
+      (message) => Notify.create({ ...message, position: 'top', timeout: 6000 }),
+      { local: isScannerMac() },
     )
     const apiResponse = formatFacialClientScores(
       await callApiForDiagnosis(assessmentData.value, files),
@@ -652,7 +656,7 @@ async function handlePostAssessment(files) {
       api,
       assessmentData.value.id,
       (message) => Notify.create({ ...message, position: 'top', timeout: 6000 }),
-      { reassessment: true, sessionId: sessionId.value },
+      { reassessment: true, sessionId: sessionId.value, local: isScannerMac() },
     )
     const apiResponse = formatFacialClientScores(
       await callApiForPostDiagnosis(assessmentData.value, files),

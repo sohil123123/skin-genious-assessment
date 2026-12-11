@@ -198,6 +198,7 @@ import config from 'src/config.js'
 import { formatFacialClientScores } from 'src/utils/facial/clientScoreDisplay.js'
 import { isSebumReportingRow } from 'src/utils/facial/sebumBalanceReporting.js'
 import { activeScanner, showOnScanner } from 'src/utils/scannerResult'
+import { isScannerMac } from 'src/utils/scannerMac'
 
 const store = useAssessmentStore()
 const { assessmentData } = storeToRefs(store)
@@ -235,10 +236,13 @@ watch(
 async function sendToScanner() {
   sendingToScanner.value = true
   try {
-    await showOnScanner(api, assessmentData.value.id, (message) => Notify.create(message), {
-      reassessment: true,
-      ...(sessionId.value ? { session_id: sessionId.value } : {}),
-    })
+    await showOnScanner(
+      api,
+      assessmentData.value.id,
+      (message) => Notify.create(message),
+      { reassessment: true, ...(sessionId.value ? { session_id: sessionId.value } : {}) },
+      { local: isScannerMac() },
+    )
   } finally {
     sendingToScanner.value = false
   }

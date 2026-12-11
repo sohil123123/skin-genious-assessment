@@ -272,6 +272,7 @@ import config from 'src/config.js'
 import AiProcessing from 'src/components/assessment/AiProcessing.vue'
 import DeviceScanLoader from 'src/components/assessment/DeviceScanLoader.vue'
 import { isMac, isScannerMac, scannerProgramAnswers, setScannerMac } from 'src/utils/scannerMac'
+import { scanOnThisMac } from 'src/utils/localAgent'
 import { Notify, LocalStorage } from 'quasar'
 import {
   deviceErrorMessage,
@@ -581,12 +582,13 @@ function correctByHand() {
 async function requestScan(path) {
   const user = JSON.parse(LocalStorage.getItem('user') || 'null')
   // The clinic's Mac keeps the photos in a folder named after the client and the stage.
-  const { data } = await api.get(`/device/${path}/${user?.clinic_id}`, {
-    params: {
-      assessment_id: assessmentData.value?.id,
-      stage: props.isPostAssessment ? 'after' : 'before',
-    },
-  })
+  const params = {
+    assessment_id: assessmentData.value?.id,
+    stage: props.isPostAssessment ? 'after' : 'before',
+  }
+  // On the scanner Mac itself, its scanner program is asked straight away: much faster.
+  let data = scannerMac.value ? await scanOnThisMac(api, path, user?.clinic_id, params) : null
+  if (!data) ({ data } = await api.get(`/device/${path}/${user?.clinic_id}`, { params }))
   if (!data.results?.scan_token) {
     // The clinic's Mac or this login cannot send photos: they are only in the Mac's folder.
     notifyDevice('positive', data.message)

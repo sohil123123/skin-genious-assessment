@@ -1,5 +1,8 @@
 // Shows the AI analysis of a facial scan, and its result, on the clinic's scanner.
 // All of this is extra: whatever goes wrong here, the assessment itself goes on.
+// On the clinic's scanner Mac (`local`) the browser brings it to the scanner program
+// there itself, which is much faster than the CRM's way through the tunnel.
+import { isUnavailable, showOnThisMac } from './localAgent.js'
 
 /** What staff are told when a result was sent. `data` is the CRM's answer. */
 export function scannerMessage({ scanner, screen }) {
@@ -40,14 +43,56 @@ export async function activeScanner(api, assessmentId) {
   }
 }
 
-/** Button "Show on scanner". `body` has reassessment and session_id for a reassessment. */
-export async function showOnScanner(api, assessmentId, notify, body = {}) {
+/**
+ * Sends a result to the scanner and returns the CRM's `results` (sent, scanner, screen).
+ * `local`: through the scanner program on this computer, the PDF after the result;
+ * when that program cannot be used, the CRM sends both. `body`: reassessment,
+ * session_id and show, as the CRM takes them.
+ */
+export async function deliverResult(
+  api,
+  assessmentId,
+  body = {},
+  { local = false, fetchPage } = {},
+) {
+  if (local) {
+    try {
+      const { data } = await api.post(`/device/result/${assessmentId}`, { ...body, local: true })
+      const results = data.results
+      if (!results?.local) return results
+      const { screen } = await showOnThisMac(results.local, fetchPage)
+      // Not awaited: the result is on the scanner already; its button appears with the PDF.
+      deliverPdf(api, assessmentId, body, fetchPage)
+      return { sent: true, scanner: results.scanner, screen }
+    } catch (error) {
+      if (!isUnavailable(error)) throw error
+      console.warn('[scanner] not through the scanner program on this computer:', error)
+    }
+  }
+  const { data } = await api.post(
+    `/device/result/${assessmentId}`,
+    Object.keys(body).length ? body : undefined,
+  )
+  return data.results
+}
+
+async function deliverPdf(api, assessmentId, body, fetchPage) {
   try {
-    const { data } = await api.post(`/device/result/${assessmentId}`, { ...body, show: true })
+    const { data } = await api.post(`/device/result-pdf/${assessmentId}`, { ...body, local: true })
+    if (data.results?.local) await showOnThisMac(data.results.local, fetchPage)
+  } catch (error) {
+    console.warn('[scanner] the PDF did not reach the scanner:', error)
+  }
+}
+
+/** Button "Show on scanner". `body` has reassessment and session_id for a reassessment. */
+export async function showOnScanner(api, assessmentId, notify, body = {}, options = {}) {
+  try {
+    const results = await deliverResult(api, assessmentId, { ...body, show: true }, options)
     notify(
-      data.results?.sent
-        ? { ...scannerMessage(data.results), position: 'top', timeout: 6000 }
-        : { type: 'warning', message: data.message, position: 'top' },
+      results?.sent
+        ? { ...scannerMessage(results), position: 'top', timeout: 6000 }
+        : { type: 'warning', message: 'This result is not shown on a scanner.', position: 'top' },
     )
   } catch (error) {
     console.error(error)
@@ -70,7 +115,7 @@ export function startScannerRun(
   api,
   assessmentId,
   notify = () => {},
-  { reassessment = false, sessionId = null } = {},
+  { reassessment = false, sessionId = null, local = false, fetchPage } = {},
 ) {
   const kind = reassessment
     ? { reassessment: true, ...(sessionId ? { session_id: sessionId } : {}) }
@@ -87,6 +132,22 @@ export function startScannerRun(
     return queue
   }
   const analysis = async (data) => {
+    if (local) {
+      try {
+        const response = await api.post(`/device/analysis/${assessmentId}`, {
+          ...data,
+          ...kind,
+          local: true,
+        })
+        const results = response.data.results
+        if (results?.sent === false) wanted = false
+        else if (results?.local) await showOnThisMac(results.local, fetchPage)
+        return
+      } catch (error) {
+        if (!isUnavailable(error)) throw error
+        local = false // the CRM's way for the rest of this run
+      }
+    }
     const response = await api.post(`/device/analysis/${assessmentId}`, { ...data, ...kind })
     if (response.data.results?.sent === false) wanted = false
   }
@@ -109,11 +170,8 @@ export function startScannerRun(
       return add(async () => {
         if (!(await saved)) return
         try {
-          const { data } = await api.post(
-            `/device/result/${assessmentId}`,
-            reassessment ? kind : undefined,
-          )
-          if (data.results?.sent) notify(scannerMessage(data.results))
+          const results = await deliverResult(api, assessmentId, kind, { local, fetchPage })
+          if (results?.sent) notify(scannerMessage(results))
         } catch (error) {
           notify({
             type: 'warning',

@@ -123,6 +123,7 @@ import { onMounted, ref, watch } from 'vue'
 import config from 'src/config.js'
 import { useElevenLabsAudio } from 'src/composables/useElevenLabsAudio'
 import { activeScanner, showOnScanner as sendToScanner } from 'src/utils/scannerResult'
+import { isScannerMac } from 'src/utils/scannerMac'
 
 const store = useAssessmentStore()
 const { assessmentData } = storeToRefs(store)
@@ -154,7 +155,9 @@ watch(
 async function showOnScanner() {
   sendingToScanner.value = true
   try {
-    await sendToScanner(api, assessmentData.value.id, (message) => Notify.create(message))
+    await sendToScanner(api, assessmentData.value.id, (message) => Notify.create(message), {}, {
+      local: isScannerMac(),
+    })
   } finally {
     sendingToScanner.value = false
   }
