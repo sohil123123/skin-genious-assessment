@@ -542,53 +542,6 @@
         "Use median of two readings per point if possible"
       ]
     },
-    "supportive_treatment_protocols": {
-      "selection_rule": "Reserve all required care, including at least five minutes of mandatory lymphatic drainage, then evaluate relevant support for a case-specific incremental purpose. Document inclusion or omission of optional support in the existing treatment explanation fields; lymphatic drainage is required. Individual ingredient approval is not approval to mix all ingredients or repeat them without added value.",
-      "under_eye_infusion": {
-        "equipment": "Ocular Ultrasound Infusion Probe",
-        "approved_ingredients": [
-          "Hyaluronic Acid",
-          "Niacinamide",
-          "TRX A (Tranexamic Acid)",
-          "PDRN",
-          "Exosomes",
-          "Vitamin C"
-        ],
-        "duration_minutes": 2,
-        "timing_basis": "Entire under-eye step, additional to facial infusion; not per ingredient.",
-        "selection_guidance": "Evaluate assessable peri-orbital findings and a relevant clinician-supported treatment purpose. Do not assume all dark circles or structural hollows respond to infusion. Do not borrow facial infusion time or infer ocular approval for an unlisted ingredient.",
-        "protocol_boundary": "Use the listed ocular probe and clinic-approved products. Existing clinical exclusions apply. Do not invent concentrations, device parameters or product combinations; identify missing device-specific details for clinician confirmation."
-      },
-      "hydra_spray": {
-        "equipment": "Oxygen Injection (Hydra spray)",
-        "approved_ingredients": [
-          "Vitamin C",
-          "TRX A (Tranexamic Acid)",
-          "Hyaluronic Acid",
-          "Niacinamide"
-        ],
-        "duration_minutes": 3,
-        "timing_basis": "Entire spray step; not per ingredient.",
-        "sequencing": "No clinic-specific fixed sequencing restriction. Existing clinical/device/product compatibility rules and the final finishing requirement still apply.",
-        "selection_guidance": "Evaluate a distinct hydration/comfort or other clinic-supported purpose and incremental value beyond infusion and mask. Do not include merely to fill time or duplicate the same delivery without justification."
-      },
-      "cooling": {
-        "equipment": "Ice Probe",
-        "duration_minutes_range": [
-          2,
-          5
-        ],
-        "selection_guidance": "Evaluate clinically appropriate cooling/comfort/recovery support for the chosen procedures and regional findings; do not represent cooling as equivalent to pigment correction."
-      },
-      "facial_infusion": {
-        "timing_basis": "3 minutes per distinct facially infused ingredient. Separate fixed under-eye and spray timings take precedence for those delivery methods.",
-        "selection_guidance": "Select relevant listed solutions and explain their added role. Existing ocular/spray-only approval does not extend to full-face ultrasound infusion."
-      },
-      "mask_selection": {
-        "timing_basis": "A selected peel-off mask remains 15 minutes.",
-        "selection_guidance": "Choose the available mask that fits documented skin findings, previous procedures and recovery needs; do not always default to the same mask or add one only to fill time."
-      }
-    },
     "general_treatment_rules": [
       {
         "rule": "Every facial treatment must finish (last step of treatment) with Serum + Moisturizer + Sunscreen."
