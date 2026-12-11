@@ -244,7 +244,8 @@ export const useAssessmentStore = defineStore('assessment', {
         formData.append('image', raw)
       }
       formData.append('assessment_type', assessment_type)
-      if (assessment_type === 'pre' && raw.scanToken) {
+      // Photos of a scanner: the CRM remembers the scan, to show the result there.
+      if ((assessment_type === 'pre' || assessment_type === 'post') && raw.scanToken) {
         formData.append('scan_token', raw.scanToken)
       }
 
