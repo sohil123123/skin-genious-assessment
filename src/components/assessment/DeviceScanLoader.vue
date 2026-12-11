@@ -1,23 +1,26 @@
 <template>
   <div class="scan-loader" role="status" aria-live="polite">
     <div class="scan-loader__top">
-      <div class="scan-loader__face" :class="{ 'is-scanning': stage === 'capture' }">
-        <svg viewBox="0 0 100 120" fill="none" aria-hidden="true">
-          <path
-            class="scan-loader__outline"
-            d="M50 8C28 8 18 25 18 47c0 12 3 23 8 33 6 13 14 31 24 31s18-18 24-31c5-10 8-21 8-33C82 25 72 8 50 8Z"
-          />
-          <path
-            class="scan-loader__detail"
-            d="M31 50q7 5 14 0M55 50q7 5 14 0M50 54l-4 18q4 3 8 0M40 87q10 6 20 0"
-          />
-        </svg>
-        <span v-if="stage === 'capture'" class="scan-loader__beam" />
+      <div class="scan-loader__orb" aria-hidden="true">
+        <span class="scan-loader__ring" />
+        <span class="scan-loader__ring is-late" />
+        <q-icon :name="text.icon" size="40px" color="white" />
       </div>
 
       <div class="scan-loader__text">
         <div class="scan-loader__title">{{ text.title }}</div>
         <div class="scan-loader__hint">{{ text.hint }}</div>
+        <ol v-if="step >= 0" class="scan-loader__steps">
+          <li
+            v-for="(name, index) in STEPS"
+            :key="name"
+            :class="{ 'is-done': index < step, 'is-now': index === step }"
+          >
+            <q-icon v-if="index < step" name="check_circle" size="20px" color="positive" />
+            <span v-else class="scan-loader__number">{{ index + 1 }}</span>
+            {{ name }}
+          </li>
+        </ol>
         <div class="scan-loader__status">
           <span>{{ message }}</span>
           <span v-if="stage === 'capture'" class="scan-loader__time">{{ elapsed }}</span>
@@ -70,12 +73,25 @@ const TEXTS = {
   capture: {
     title: 'Scanning the face',
     hint: 'Ask the client to keep the eyes closed and stay still.',
+    icon: 'photo_camera',
   },
-  fetch: { title: 'Getting the photos', hint: 'The client can relax now.' },
-  save: { title: 'Saving the photos', hint: 'Please keep this page open.' },
-  remove: { title: 'Preparing the new scan', hint: 'Please keep this page open.' },
+  fetch: { title: 'Getting the photos', hint: 'The client can relax now.', icon: 'download' },
+  save: {
+    title: 'Saving the photos',
+    hint: 'Almost done. Please keep this page open.',
+    icon: 'cloud_upload',
+  },
+  remove: {
+    title: 'Preparing the new scan',
+    hint: 'Please keep this page open.',
+    icon: 'autorenew',
+  },
 }
 const text = computed(() => TEXTS[props.stage] || TEXTS.fetch)
+
+// Where staff are: a pull of the last photos starts at "Get photos".
+const STEPS = ['Scan', 'Get photos', 'Save']
+const step = computed(() => ['capture', 'fetch', 'save'].indexOf(props.stage))
 
 const lights = computed(() => {
   const arrived = props.photos.filter(
@@ -127,36 +143,62 @@ onBeforeUnmount(() => clearInterval(timer))
   justify-content: center;
   gap: 28px;
 }
-.scan-loader__face {
+.scan-loader__orb {
   position: relative;
   flex: none;
+  display: grid;
+  place-items: center;
   width: 104px;
-  height: 125px;
-  overflow: hidden;
+  height: 104px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #8b5cf6, #6366f1 55%, #ec4899);
+  box-shadow: 0 10px 26px rgba(124, 58, 237, 0.35);
 }
-.scan-loader__face svg {
-  width: 100%;
-  height: 100%;
-}
-.scan-loader__outline {
-  stroke: #6366f1;
-  stroke-width: 2.5;
-  fill: #eef2ff;
-}
-.scan-loader__detail {
-  stroke: #a5b4fc;
-  stroke-width: 2;
-  stroke-linecap: round;
-}
-.scan-loader__beam {
+.scan-loader__ring {
   position: absolute;
-  left: 4%;
-  right: 4%;
-  top: 0;
-  height: 34px;
-  border-bottom: 2px solid #a855f7;
-  background: linear-gradient(to bottom, rgba(168, 85, 247, 0), rgba(168, 85, 247, 0.28));
-  animation: scan-beam 2.4s ease-in-out infinite alternate;
+  inset: -6px;
+  border: 2px solid rgba(139, 92, 246, 0.45);
+  border-radius: 50%;
+  animation: scan-ring 2.4s ease-out infinite;
+}
+.scan-loader__ring.is-late {
+  animation-delay: 1.2s;
+}
+.scan-loader__steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 0 0 14px;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  color: #9ca3af;
+}
+.scan-loader__steps li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.scan-loader__steps li.is-done {
+  color: #15803d;
+}
+.scan-loader__steps li.is-now {
+  font-weight: 600;
+  color: #5b21b6;
+}
+.scan-loader__number {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 2px solid #d1d5db;
+  border-radius: 50%;
+  font-size: 11px;
+}
+.is-now .scan-loader__number {
+  border-color: #7c3aed;
+  background: #7c3aed;
+  color: #fff;
 }
 .scan-loader__text {
   flex: 0 1 380px;
@@ -222,12 +264,14 @@ onBeforeUnmount(() => clearInterval(timer))
   text-align: center;
   color: #5b5f77;
 }
-@keyframes scan-beam {
+@keyframes scan-ring {
   from {
-    transform: translateY(-20px);
+    opacity: 1;
+    transform: scale(1);
   }
   to {
-    transform: translateY(96px);
+    opacity: 0;
+    transform: scale(1.35);
   }
 }
 @keyframes scan-shimmer {
@@ -252,9 +296,12 @@ onBeforeUnmount(() => clearInterval(timer))
   .scan-loader__top {
     gap: 12px;
   }
-  .scan-loader__face {
-    width: 66px;
-    height: 80px;
+  .scan-loader__orb {
+    width: 64px;
+    height: 64px;
+  }
+  .scan-loader__orb .q-icon {
+    font-size: 28px !important;
   }
   .scan-loader__title {
     font-size: 17px;
@@ -267,7 +314,7 @@ onBeforeUnmount(() => clearInterval(timer))
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .scan-loader__beam,
+  .scan-loader__ring,
   .scan-loader__frame.is-empty,
   .scan-loader__frame img {
     animation: none;
