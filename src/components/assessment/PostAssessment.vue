@@ -28,7 +28,10 @@
     </template>
   </q-banner>
 
-  <div v-if="post_diagnosis">
+  <q-banner v-if="needsRescoring" class="bg-orange-1 q-mb-md">
+    This saved reassessment used the old 1–5 grades with a 100-point baseline. Go back to the post-treatment scan step and process the images again to generate a valid comparison.
+  </q-banner>
+  <div v-else-if="post_diagnosis">
     <q-card flat class="q-pa-md shadow-2 rounded-borders">
       <div class="row items-center justify-between q-mb-md">
         <div>
@@ -196,6 +199,7 @@ import { ref, watch, computed } from 'vue'
 import { useRoute } from 'vue-router'
 import config from 'src/config.js'
 import { formatFacialClientScores } from 'src/utils/facial/clientScoreDisplay.js'
+import { facialReassessmentReference, facialReassessmentNeedsRescoring } from 'src/utils/facial/reassessmentScores.js'
 import { isSebumReportingRow } from 'src/utils/facial/sebumBalanceReporting.js'
 import { activeScanner, showOnScanner } from 'src/utils/scannerResult'
 import { isScannerMac } from 'src/utils/scannerMac'
@@ -207,6 +211,7 @@ defineProps({ courseContinuation: { type: Object, default: null } })
 defineEmits(['save_data', 'finalize_and_exit', 'retry-course-continuation', 'view-course'])
 
 const route = useRoute()
+const needsRescoring = ref(false)
 const sessionId = computed(() => route.query.session_id ? Number(route.query.session_id) : null)
 const currentSession = computed(() => {
   if (!sessionId.value || !assessmentData.value?.treatment_sessions?.treatments) return null
@@ -273,27 +278,12 @@ watch(
       const machineMode = val.face_scan_machine?.charAt(0) || '6'
       const imagesOrder = config.IMAGES_ORDER[machineMode] || config.IMAGES_ORDER['6']
 
-      let beforeImagesSource = val.images || []
-      let postImagesSource = val.post_images || []
-      let reportingBaseline = val.diagnosis
-      let report = val.post_diagnosis
-
-      if (sessionId.value && currentSession.value) {
-        report = currentSession.value.post_diagnosis
-        postImagesSource = currentSession.value.post_images || []
-
-        const currentNum = Number(currentSession.value.session_number)
-        if (currentNum === 1) {
-          beforeImagesSource = val.images || []
-        } else {
-          const prevSess = val.treatment_sessions?.treatments?.find(
-            t => Number(t.session_number) === currentNum - 1
-          )
-          beforeImagesSource = prevSess?.post_diagnosis && prevSess.post_images?.length
-            ? prevSess.post_images : (val.images || [])
-          reportingBaseline = prevSess?.post_diagnosis ?? val.diagnosis
-        }
-      }
+      const reference = facialReassessmentReference(val, sessionId.value)
+      const beforeImagesSource = reference.images
+      const reportingBaseline = reference.scores
+      const report = sessionId.value && currentSession.value ? currentSession.value.post_diagnosis : val.post_diagnosis
+      const postImagesSource = sessionId.value && currentSession.value ? currentSession.value.post_images || [] : val.post_images || []
+      needsRescoring.value = facialReassessmentNeedsRescoring(report, reportingBaseline)
       post_diagnosis.value = formatFacialClientScores(report, {
         sebumBaseline: reportingBaseline, sebumOriginalBaseline: val.diagnosis,
       })
@@ -330,11 +320,15 @@ const downloadReport = async (compareTo = 'previous') => {
     window.URL.revokeObjectURL(url)
   } catch (error) {
     console.error('PDF generation failed:', error)
+    let responseMessage = error?.response?.data?.message
+    if (error?.response?.data instanceof Blob) {
+      try { responseMessage = JSON.parse(await error.response.data.text()).message } catch { /* Keep the normal download error. */ }
+    }
 
     Notify.create({
       type: 'negative',
       message:
-        error?.response?.data?.message ||
+        responseMessage ||
         error?.message ||
         'Failed to generate PDF. Please try again.',
     })

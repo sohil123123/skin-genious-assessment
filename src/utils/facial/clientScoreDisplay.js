@@ -25,6 +25,10 @@ const PARAMETERS = [
 
 const normalize = value => String(value ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
 const PARAMETER_KIND = new Map(PARAMETERS.flatMap(([kind, aliases]) => aliases.map(alias => [normalize(alias), kind])))
+export function facialParameterId(row, key = '') {
+  const names = [key, row?.parameter_name, row?.parameter, row?.concern].map(normalize)
+  return PARAMETERS.find(([, aliases]) => aliases.some(alias => names.includes(normalize(alias))))?.[1][0]
+}
 const SCORE_FIELDS = ['score_or_label', 'final_score', 'current_score', 'target_score', 'target_single_session_score', 'current_value', 'target_value', 'before_treatment_score_or_label', 'post_treatment_score_or_label']
 const isObject = value => value !== null && Object.prototype.toString.call(value) === '[object Object]'
 const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key)
