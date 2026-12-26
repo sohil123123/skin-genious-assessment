@@ -3,14 +3,19 @@
 // client never feels the screen is going round in circles. The AI itself reads all
 // photos together: this only shows that it is working.
 
-/** Parts of the face, as a point on the photo (in %) to zoom in on. */
+/**
+ * Parts of the face, as the point on the photo (in %) that comes in the ring.
+ * Measured on scans of both scanners: the headrest keeps every face at about
+ * the same place.
+ */
 export const AREAS = {
-  forehead: { name: 'Forehead', x: 50, y: 22 },
-  eyes: { name: 'Under the eyes', x: 50, y: 42 },
-  nose: { name: 'Nose', x: 50, y: 52 },
-  leftCheek: { name: 'Left cheek', x: 30, y: 58 },
-  rightCheek: { name: 'Right cheek', x: 70, y: 58 },
-  chin: { name: 'Chin', x: 50, y: 82 },
+  forehead: { name: 'Forehead', x: 52, y: 33 },
+  eyes: { name: 'Under the eyes', x: 34, y: 59 },
+  nose: { name: 'Nose', x: 53, y: 66 },
+  leftCheek: { name: 'Left cheek', x: 30, y: 67 },
+  rightCheek: { name: 'Right cheek', x: 76, y: 67 },
+  lips: { name: 'Lips', x: 52, y: 83 },
+  chin: { name: 'Chin', x: 52, y: 91 },
 }
 
 /** What each light shows best: [what is checked, part of the face]. */
@@ -33,7 +38,7 @@ const CHECKS = {
     ['Checking the skin tone', 'rightCheek'],
     ['Looking at the glow', 'forehead'],
     ['Looking under the eyes', 'eyes'],
-    ['Checking the lip colour', 'chin'],
+    ['Checking the lip colour', 'lips'],
     ['Checking the overall balance', 'leftCheek'],
   ],
   woods_uv: [

@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  AREAS,
   buildLooks,
   lightOf,
   LOOK_SECONDS,
@@ -23,6 +24,23 @@ test('every look is new: no photo twice in a row, no light and area twice', () =
   for (let i = 1; i < looks.length; i++) {
     assert.notEqual(looks[i].photo.url, looks[i - 1].photo.url)
   }
+})
+
+test('the zoom goes to the part of the face that is named, from top to bottom', () => {
+  const { forehead, eyes, nose, leftCheek, rightCheek, lips, chin } = AREAS
+  const heights = [forehead, eyes, nose, lips, chin].map((area) => area.y)
+  assert.deepEqual(
+    heights,
+    [...heights].sort((a, b) => a - b),
+  )
+  // Measured on real scans: eyelashes at 55-58 % of the photo, lips at 80-88 %.
+  assert.ok(forehead.y < 45 && eyes.y > 57 && nose.y > 60 && chin.y > 88)
+  assert.ok(leftCheek.x < nose.x && nose.x < rightCheek.x)
+  const lipLooks = buildLooks(photos).filter((look) => look.what === 'Checking the lip colour')
+  assert.deepEqual(
+    lipLooks.map((look) => look.area.name),
+    ['Lips'],
+  )
 })
 
 test('after the looks come the tips, each once, then the screen stays still', () => {

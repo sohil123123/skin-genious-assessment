@@ -8,7 +8,8 @@
               class="ai__photo"
               :style="{
                 backgroundImage: `url(${moment.look.photo.url})`,
-                backgroundPosition: `${moment.look.area.x}% ${moment.look.area.y}%`,
+                '--x': `${moment.look.area.x}%`,
+                '--y': `${moment.look.area.y}%`,
               }"
             />
             <span class="ai__ring" />
@@ -175,17 +176,29 @@ onBeforeUnmount(() => clearInterval(timer))
 .ai__look {
   position: absolute;
   inset: 0;
+  /* Dark like the photo itself, where the photo ends just below the chin. */
+  background: #060608;
 }
+/* The whole photo, placed so that its point (--x, --y) is in the middle of the ring
+   and stays there while the photo comes closer. */
 .ai__photo {
   position: absolute;
-  inset: 0;
+  top: 50%;
+  left: 50%;
+  width: 240%;
+  aspect-ratio: 3 / 4;
+  background-position: center;
   background-repeat: no-repeat;
-  background-size: 240%;
+  background-size: cover;
+  transform: translate(calc(-1 * var(--x)), calc(-1 * var(--y)));
+  transform-origin: var(--x) var(--y);
   animation: ai-zoom 5.4s ease-out;
 }
 .ai__photo.is-whole {
-  background-size: cover;
-  background-position: center;
+  inset: 0;
+  width: auto;
+  aspect-ratio: auto;
+  transform: none;
   animation: none;
 }
 .ai__ring {
@@ -417,10 +430,10 @@ onBeforeUnmount(() => clearInterval(timer))
 }
 @keyframes ai-zoom {
   from {
-    background-size: 160%;
+    transform: translate(calc(-1 * var(--x)), calc(-1 * var(--y))) scale(0.667);
   }
   to {
-    background-size: 240%;
+    transform: translate(calc(-1 * var(--x)), calc(-1 * var(--y))) scale(1);
   }
 }
 @keyframes ai-ring {
