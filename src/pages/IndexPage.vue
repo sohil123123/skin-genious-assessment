@@ -249,7 +249,6 @@ import {
 import { treatmentHistoryFlags, treatmentEvaluatedClinicalBlocks, treatmentIntakeProducts, inClinicProductRecords } from 'src/utils/facial/5_light_modes/treatmentIntegration.js'
 import { buildContinuationPlanningContext, isPairedFacialCourse } from 'src/utils/facial/5_light_modes/treatmentCourseContinuation.js'
 import { encode } from '@toon-format/toon'
-import { facialReassessmentReference, finalizeFacialReassessment } from 'src/utils/facial/reassessmentScores.js'
 import config from 'src/config.js'
 
 // INFO: This jsons are just for testing
@@ -294,7 +293,36 @@ async function selectReassessmentSession(id) {
 }
 
 function getPreviousScores() {
-  return facialReassessmentReference(assessmentData.value, sessionId.value)
+  if (!sessionId.value || !currentSession.value) {
+    return {
+      source: 'baseline',
+      scores: assessmentData.value.diagnosis,
+    }
+  }
+
+  const currentNum = currentSession.value.session_number
+  if (currentNum === 1) {
+    return {
+      source: 'baseline',
+      scores: assessmentData.value.diagnosis,
+    }
+  }
+
+  const prevSess = assessmentData.value.treatment_sessions?.treatments?.find(
+    (t) => t.session_number === currentNum - 1,
+  )
+
+  if (prevSess && prevSess.post_diagnosis) {
+    return {
+      source: `session_${currentNum - 1}`,
+      scores: prevSess.post_diagnosis,
+    }
+  }
+
+  return {
+    source: 'baseline',
+    scores: assessmentData.value.diagnosis,
+  }
 }
 const currentStep = ref(route.params.step || 'selection')
 const isInitializing = ref(true)
@@ -1109,25 +1137,7 @@ async function callApiForPostDiagnosis(data, images) {
     ? `Session ${currentSession.value.session_number}`
     : 'Session 1'
 
-  // Reuse the current feature extraction and continuous scoring rubric on every
-  // reassessment. Conversation memory may contain obsolete 1-5 grade outputs.
-  processingMessage.value = 'Reading the post-treatment skin in all photos'
-  const postFeaturePacket = await runResponse(convId, [
-    { role: 'system', content: prompts.SYSTEM_PROMPT_FEATURE_PACKET_V1 },
-    { role: 'user', content: [...storedFiles, { type: 'input_text', text: prompts.D_REPORT_USER_PROMPT }] },
-  ], undefined, FACIAL_JSON_OPTIONS)
-  if (postFeaturePacket?.error) return postFeaturePacket
-  const freshDiagnosis = await runResponse(convId, [
-    { role: 'system', content: [
-      { type: 'input_text', text: prompts.SYSTEM_PROMPT_DIAGNOSIS },
-      { type: 'input_text', text: encode(postFeaturePacket) },
-    ] },
-    { role: 'user', content: [...storedFiles, { type: 'input_text', text: prompts.D_REPORT_USER_PROMPT }] },
-  ], undefined, FACIAL_JSON_OPTIONS)
-  if (freshDiagnosis?.error) return freshDiagnosis
-
   const input = [
-    { role: 'system', content: prompts.POST_DIAGNOSIS_USER_PROMPT },
     {
       role: 'user',
       content: [
@@ -1152,7 +1162,6 @@ async function callApiForPostDiagnosis(data, images) {
 Reference Source: ${prevContext.source}
 Reference Scores: ${JSON.stringify(prepareFacialEngineInput(prevContext.scores))}`,
         },
-        { type: 'input_text', text: `Authoritative fresh post-treatment diagnosis from the current continuous scoring rubric. Use these score_or_label values as the post-treatment scores; do not rescore into 1-5 grades: ${JSON.stringify(freshDiagnosis)}` },
         {
           type: 'input_text',
           text: JSON.stringify(
@@ -1178,7 +1187,12 @@ Reference Scores: ${JSON.stringify(prepareFacialEngineInput(prevContext.scores))
   const result = await runResponse(convId, input, undefined, FACIAL_JSON_OPTIONS)
   scannerRun?.step(3)
   console.log('✅ Post Assessment Result:', result)
-  return finalizeFacialReassessment(result, prevContext.scores, freshDiagnosis, assessmentData.value.diagnosis)
+  // Presentation only: the same-session reference can clarify sebum's balance
+  // direction. The scoring request and all returned engine values stay intact.
+  return formatFacialClientScores(result, {
+    sebumBaseline: prevContext.scores,
+    sebumOriginalBaseline: assessmentData.value.diagnosis,
+  })
 }
 
 
