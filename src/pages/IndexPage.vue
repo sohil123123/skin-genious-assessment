@@ -1104,7 +1104,7 @@ async function callApiForPostDiagnosis(data, images) {
 
   const prompts = await getFacialPrompts(data.face_scan_machine)
 
-  const baselineContext = getPreviousScores()
+  const prevContext = getPreviousScores()
   const sessionLabel = currentSession.value
     ? `Session ${currentSession.value.session_number}`
     : 'Session 1'
@@ -1148,9 +1148,9 @@ async function callApiForPostDiagnosis(data, images) {
         },
         {
           type: 'input_text',
-          text: `IMPORTANT: For this reassessment, compare the patient's current post-treatment condition (provided in files above) against the following original baseline assessment scores. Always compare every session to this same baseline, regardless of previous-session results. Use these baseline values as the "before_treatment_score_or_label" values to evaluate progress:
-Reference Source: ${baselineContext.source}
-Reference Scores: ${JSON.stringify(prepareFacialEngineInput(baselineContext.scores))}`,
+          text: `IMPORTANT: For this reassessment, compare the patient's current post-treatment condition (provided in files above) against the following previous scores representing the patient's state before this treatment session. Use these previous values as the "before_treatment_score_or_label" values to evaluate progress:
+Reference Source: ${prevContext.source}
+Reference Scores: ${JSON.stringify(prepareFacialEngineInput(prevContext.scores))}`,
         },
         { type: 'input_text', text: `Authoritative fresh post-treatment diagnosis from the current continuous scoring rubric. Use these score_or_label values as the post-treatment scores; do not rescore into 1-5 grades: ${JSON.stringify(freshDiagnosis)}` },
         {
@@ -1171,14 +1171,14 @@ Reference Scores: ${JSON.stringify(prepareFacialEngineInput(baselineContext.scor
     },
   ]
 
-  processingMessage.value = 'Comparing the skin with the baseline assessment'
+  processingMessage.value = 'Comparing the skin with the last result'
   scannerRun?.step(2)
   console.log('Conv ID:', convId)
   console.log('Post Assessment Input:', input)
   const result = await runResponse(convId, input, undefined, FACIAL_JSON_OPTIONS)
   scannerRun?.step(3)
   console.log('✅ Post Assessment Result:', result)
-  return finalizeFacialReassessment(result, baselineContext.scores, freshDiagnosis, assessmentData.value.diagnosis)
+  return finalizeFacialReassessment(result, prevContext.scores, freshDiagnosis, assessmentData.value.diagnosis)
 }
 
 

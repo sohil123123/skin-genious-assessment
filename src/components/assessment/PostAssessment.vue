@@ -73,7 +73,7 @@
             unelevated
             rounded
             no-caps
-            @click="downloadReport('baseline')"
+            @click="downloadReport('previous')"
           >
           </q-btn>
           <q-btn
@@ -198,7 +198,8 @@ import { useAssessmentStore } from 'src/stores/assessmentStore'
 import { ref, watch, computed } from 'vue'
 import { useRoute } from 'vue-router'
 import config from 'src/config.js'
-import { facialReassessmentView, facialBaselineComparison, facialReassessmentNeedsRescoring } from 'src/utils/facial/reassessmentScores.js'
+import { formatFacialClientScores } from 'src/utils/facial/clientScoreDisplay.js'
+import { facialReassessmentReference, facialReassessmentNeedsRescoring } from 'src/utils/facial/reassessmentScores.js'
 import { isSebumReportingRow } from 'src/utils/facial/sebumBalanceReporting.js'
 import { activeScanner, showOnScanner } from 'src/utils/scannerResult'
 import { isScannerMac } from 'src/utils/scannerMac'
@@ -213,11 +214,12 @@ const route = useRoute()
 const needsRescoring = ref(false)
 const sessionId = computed(() => route.query.session_id ? Number(route.query.session_id) : null)
 const currentSession = computed(() => {
-  return facialReassessmentView(assessmentData.value, sessionId.value).session
+  if (!sessionId.value || !assessmentData.value?.treatment_sessions?.treatments) return null
+  return assessmentData.value.treatment_sessions.treatments.find(t => Number(t.id) === sessionId.value)
 })
 
 const showComparisonDropdown = computed(() => {
-  return currentSession.value && currentSession.value.session_number > 1
+  return sessionId.value && currentSession.value && currentSession.value.session_number > 1
 })
 
 const post_diagnosis = ref(null)
@@ -243,7 +245,7 @@ async function sendToScanner() {
       api,
       assessmentData.value.id,
       (message) => Notify.create(message),
-      { reassessment: true, ...(currentSession.value ? { session_id: currentSession.value.id } : {}) },
+      { reassessment: true, ...(sessionId.value ? { session_id: sessionId.value } : {}) },
       { local: isScannerMac() },
     )
   } finally {
@@ -276,11 +278,15 @@ watch(
       const machineMode = val.face_scan_machine?.charAt(0) || '6'
       const imagesOrder = config.IMAGES_ORDER[machineMode] || config.IMAGES_ORDER['6']
 
-      const view = facialReassessmentView(val, sessionId.value)
-      const beforeImagesSource = view.beforeImages
-      const postImagesSource = view.afterImages
-      needsRescoring.value = facialReassessmentNeedsRescoring(view.report, val.diagnosis)
-      post_diagnosis.value = facialBaselineComparison(view.report, val.diagnosis)
+      const reference = facialReassessmentReference(val, sessionId.value)
+      const beforeImagesSource = reference.images
+      const reportingBaseline = reference.scores
+      const report = sessionId.value && currentSession.value ? currentSession.value.post_diagnosis : val.post_diagnosis
+      const postImagesSource = sessionId.value && currentSession.value ? currentSession.value.post_images || [] : val.post_images || []
+      needsRescoring.value = facialReassessmentNeedsRescoring(report, reportingBaseline)
+      post_diagnosis.value = formatFacialClientScores(report, {
+        sebumBaseline: reportingBaseline, sebumOriginalBaseline: val.diagnosis,
+      })
 
       faceImages.value = orderedReportImages(beforeImagesSource, imagesOrder)
       postTreatmentImages.value = orderedReportImages(postImagesSource, imagesOrder)
@@ -289,10 +295,13 @@ watch(
   { immediate: true, deep: true },
 )
 
-const downloadReport = async (compareTo = 'baseline') => {
+const downloadReport = async (compareTo = 'previous') => {
   Loading.show({ message: 'Generating PDF report...' })
   try {
-    const urlParams = `?compare_to=${compareTo}${currentSession.value ? `&session_id=${currentSession.value.id}` : ''}`
+    let urlParams = sessionId.value ? `?session_id=${sessionId.value}` : ''
+    if (sessionId.value) {
+      urlParams += `&compare_to=${compareTo}`
+    }
     const response = await api.get(
       `download-facial-report/reassessment/${assessmentData.value.id}${urlParams}`,
       {

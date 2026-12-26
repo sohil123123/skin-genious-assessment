@@ -1,10 +1,8 @@
 import { facialParameterId, formatFacialClientScores, prepareFacialEngineInput } from './clientScoreDisplay.js'
 
-// Baseline is the default for every reassessment. Previous-session comparison
-// is an explicit report-download option only.
-export function facialReassessmentReference(assessment, sessionId = null, compareTo = 'baseline') {
-  const baseline = { source: 'baseline', scores: assessment?.diagnosis, images: assessment?.images || [] }
-  if (compareTo !== 'previous') return baseline
+// Use the most recent available earlier result, even when a course has gaps or
+// the API serializes session numbers as strings. Never use a future session.
+export function facialReassessmentReference(assessment, sessionId = null) {
   const sessions = assessment?.treatment_sessions?.treatments || []
   const current = sessions.find(item => Number(item.id) === Number(sessionId))
   const previous = current && sessions.filter(item =>
@@ -12,21 +10,7 @@ export function facialReassessmentReference(assessment, sessionId = null, compar
   ).sort((a, b) => Number(b.session_number) - Number(a.session_number))[0]
   return previous
     ? { source: `session_${previous.session_number}`, scores: previous.post_diagnosis, images: previous.post_images || [] }
-    : baseline
-}
-
-export function facialReassessmentView(assessment, sessionId = null) {
-  const sessions = assessment?.treatment_sessions?.treatments || []
-  const session = sessionId != null
-    ? sessions.find(item => Number(item.id) === Number(sessionId))
-    : sessions.filter(item => Object.keys(item.post_diagnosis?.reassessment || {}).length)
-      .sort((a, b) => Number(b.session_number) - Number(a.session_number))[0]
-  return {
-    session: session || null,
-    report: sessionId != null || session ? session?.post_diagnosis : assessment?.post_diagnosis,
-    beforeImages: assessment?.images || [],
-    afterImages: sessionId != null || session ? session?.post_images || [] : assessment?.post_images || [],
-  }
+    : { source: 'baseline', scores: assessment?.diagnosis, images: assessment?.images || [] }
 }
 
 function rowsByParameter(payload) {
@@ -47,41 +31,11 @@ export function facialReassessmentNeedsRescoring(report, reference) {
   ) && referenceRows.some(row => Number(row.post_treatment_score_or_label ?? row.score_or_label) > 5)
 }
 
-// Rebase saved reports too, so reopening a formerly session-to-session report
-// never pairs a previous-session score with a baseline image.
-export function facialBaselineComparison(report, baseline) {
-  if (!report?.reassessment) return report
-  const original = prepareFacialEngineInput(report)
-  const beforeRows = rowsByParameter(baseline)
-  const reassessment = Object.fromEntries(Object.entries(original.reassessment).map(([key, row]) => {
-    const id = facialParameterId(row, key)
-    const beforeRow = beforeRows.get(id)
-    if (!beforeRow || beforeRow.score_or_label == null) return [key, row]
-    const before = beforeRow.score_or_label
-    const after = row.post_treatment_score_or_label
-    const polarity = beforeRow.score_polarity || row.score_polarity
-    const delta = Number(after) - Number(before)
-    const improved = polarity === 'higher_is_better' ? delta > 0 : delta < 0
-    return [key, { ...row, before_treatment_score_or_label: before,
-      before_image: beforeRow.affected_area_image ?? row.before_image,
-      score_polarity: polarity,
-      ...(id !== 'skin_type' && id !== 'skin_sebum_content' && Number.isFinite(delta) ? {
-        result: improved ? 'improved' : 'stable',
-        raw_comparison_result_internal: delta === 0 ? 'stable' : improved ? 'improved' : 'declined',
-      } : {}),
-    }]
-  }))
-  return formatFacialClientScores({ ...original, comparison_reference: 'baseline', reassessment }, {
-    sebumBaseline: baseline, sebumOriginalBaseline: baseline,
-  })
-}
-
 // The model writes image references and explanations, but cannot replace saved
 // before scores or substitute old diagnostic grades for the fresh scoring pass.
 export function finalizeFacialReassessment(report, reference, freshDiagnosis, baseline) {
   if (report?.error) return report
-  const comparisonBaseline = baseline ?? reference
-  const beforeRows = rowsByParameter(comparisonBaseline)
+  const beforeRows = rowsByParameter(reference)
   const afterRows = rowsByParameter(freshDiagnosis)
   const original = prepareFacialEngineInput(report)
   if (!original?.reassessment || !afterRows.size) throw new Error('The reassessment scoring result is incomplete. Please process the scans again.')
@@ -100,8 +54,8 @@ export function finalizeFacialReassessment(report, reference, freshDiagnosis, ba
     const improved = polarity === 'higher_is_better' ? delta > 0 : delta < 0
     const isBalance = id === 'skin_sebum_content'
     // post_treatment_score_or_label is the final treatment-day report value.
-    // Keep a transient decline in the internal observation while presenting
-    // the treatment-day result relative to the original baseline.
+    // Keep a transient decline in the internal observation, so the next report's
+    // before value still matches the previous report's final after value.
     const finalPost = id === 'skin_type' || isBalance || improved ? after : before
     return [key, { ...row,
       before_treatment_score_or_label: before,
@@ -115,5 +69,5 @@ export function finalizeFacialReassessment(report, reference, freshDiagnosis, ba
     }]
   }))
   if (reassessment && Object.keys(reassessment).length !== afterRows.size) throw new Error('The reassessment omitted scoring parameters. Please process the scans again.')
-  return formatFacialClientScores({ ...original, score_scale: 'continuous-1-100-v2', comparison_reference: 'baseline', reassessment }, { sebumBaseline: comparisonBaseline, sebumOriginalBaseline: comparisonBaseline })
+  return formatFacialClientScores({ ...original, score_scale: 'continuous-1-100-v2', reassessment }, { sebumBaseline: reference, sebumOriginalBaseline: baseline })
 }
